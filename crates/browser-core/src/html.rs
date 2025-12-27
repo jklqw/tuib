@@ -487,7 +487,10 @@ impl DomWalker {
                 let is_display = el
                     .value()
                     .attr("display")
-                    .is_some_and(|d| d.trim().eq_ignore_ascii_case("true") || d.trim().eq_ignore_ascii_case("block"));
+                    .is_some_and(|d| {
+                        d.trim().eq_ignore_ascii_case("true")
+                            || d.trim().eq_ignore_ascii_case("block")
+                    });
                 if let Some((raw, rendered)) = extract_katex_or_mathml(el, is_display) {
                     if is_display {
                         self.flush_paragraph();
@@ -504,7 +507,10 @@ impl DomWalker {
                     .value()
                     .attr("data-display")
                     .is_some_and(|d| d.trim().eq_ignore_ascii_case("block"))
-                    || el.value().attr("display").is_some_and(|d| d.trim().eq_ignore_ascii_case("block"));
+                    || el
+                        .value()
+                        .attr("display")
+                        .is_some_and(|d| d.trim().eq_ignore_ascii_case("block"));
                 let raw_text: String = el.text().collect();
                 let trimmed = raw_text.trim();
                 let (tex, detected_display) = strip_outer_math_delimiters(trimmed);
@@ -697,7 +703,14 @@ impl DomWalker {
             "summary" => {
                 self.flush_paragraph();
                 let mut collector = InlineBuilder::default();
-                collector.push_span("▸ ".to_string(), SpanStyle { bold: true, ..Default::default() }, None);
+                collector.push_span(
+                    "▸ ".to_string(),
+                    SpanStyle {
+                        bold: true,
+                        ..Default::default()
+                    },
+                    None,
+                );
                 let mut next = ctx;
                 next.style.bold = true;
                 self.collect_inline_into(el, next, depth + 1, &mut collector);
@@ -748,7 +761,8 @@ impl DomWalker {
                 // Compact horizontal bar of short link/menu children (e.g., Codeforces
                 // `.lang-chooser`, `.menu-box`, `.second-level-menu`, `.pagination`, tag rows).
                 if is_horizontal_container_hint(el)
-                    && let Some(items) = self.try_extract_compact_link_bar(el, ctx.clone(), depth + 1)
+                    && let Some(items) =
+                        self.try_extract_compact_link_bar(el, ctx.clone(), depth + 1)
                 {
                     self.flush_paragraph();
                     self.record_anchor(el, self.blocks.len());
@@ -869,7 +883,8 @@ impl DomWalker {
             if matches!(tag.as_str(), "ul" | "ol") {
                 return None;
             }
-            let text = collapse_inline_whitespace(&sanitize_inline_text(&el.text().collect::<String>()));
+            let raw_text: String = el.text().collect();
+            let text = collapse_inline_whitespace(&sanitize_inline_text(&raw_text));
             let has_link = tag == "a" || el.select(&a_sel).next().is_some();
             if has_link {
                 total_links += 1;
@@ -1756,7 +1771,10 @@ fn collect_link_text_from_block<'a>(block: &'a Block, link_id: usize, out: &mut 
                 }
             }
         }
-        Block::CodeBlock { .. } | Block::MathBlock { .. } | Block::FormControl { .. } | Block::Rule => {}
+        Block::CodeBlock { .. }
+        | Block::MathBlock { .. }
+        | Block::FormControl { .. }
+        | Block::Rule => {}
     }
 }
 

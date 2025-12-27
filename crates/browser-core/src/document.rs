@@ -226,7 +226,16 @@ impl Document {
                     fragment: Some("top".to_string()),
                 },
                 Block::Paragraph(vec![
-                    InlineSpan::bold("v1.2.0 ready: "), InlineSpan::plain("MathJax / KaTeX / LaTeX / MathML equation rendering ("), InlineSpan::math("∑ᵢ₌₁ⁿ i = n(n+1)/2"), InlineSpan::plain("), horizontal nav bars & Codeforces tables, Cloudflare verification ("), InlineSpan::code("V"), InlineSpan::plain("), native GitHub support, RSS/Atom feeds, and mouse support."),
+                    InlineSpan::bold("v1.2.2 ready: "),
+                    InlineSpan::plain("MathJax / KaTeX / LaTeX / MathML equation rendering ("),
+                    InlineSpan::math("∑ᵢ₌₁ⁿ i = n(n+1)/2"),
+                    InlineSpan::plain(
+                        "), horizontal nav bars & Codeforces tables, Cloudflare verification (",
+                    ),
+                    InlineSpan::code("V"),
+                    InlineSpan::plain(
+                        "), native GitHub support, RSS/Atom feeds, and mouse support.",
+                    ),
                 ]),
                 Block::FormControl { field_id: 0 },
                 Block::FormControl { field_id: 1 },
@@ -310,7 +319,10 @@ impl Document {
                     content: "HTTP/File -> scraper DOM (+ Forms & Reader Mode) -> browser-core::Document IR -> LayoutCache(version, width) -> DocumentView -> ratatui Buffer".to_string(),
                 },
                 Block::Quote(vec![
-                    InlineSpan::plain("Tip: "), InlineSpan::italic("click tabs, links, or the outline pane with your mouse, press 'S' to export Markdown, 'D' to download a link, or '?' for the full keybinding reference."),
+                    InlineSpan::plain("Tip: "),
+                    InlineSpan::italic(
+                        "click tabs, links, or the outline pane with your mouse, press 'S' to export Markdown, 'D' to download a link, or '?' for the full keybinding reference.",
+                    ),
                 ]),
             ],
             links,

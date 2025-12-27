@@ -398,7 +398,9 @@ impl SharedCookieJar {
         let mut inserted = 0usize;
 
         for (name, value) in pairs {
-            if name.is_empty() || contains_control_or_sep(name) || value.chars().any(char::is_control)
+            if name.is_empty()
+                || contains_control_or_sep(name)
+                || value.chars().any(char::is_control)
             {
                 continue;
             }

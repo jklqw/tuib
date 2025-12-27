@@ -699,7 +699,8 @@ impl<'a> TexParser<'a> {
                 }
                 lines.join("\n")
             }
-            "pmatrix" | "bmatrix" | "Bmatrix" | "vmatrix" | "Vmatrix" | "matrix" | "smallmatrix" => {
+            "pmatrix" | "bmatrix" | "Bmatrix" | "vmatrix" | "Vmatrix" | "matrix"
+            | "smallmatrix" => {
                 let (l, r) = match env_name.as_str() {
                     "pmatrix" => ("( ", " )"),
                     "bmatrix" => ("[ ", " ]"),
@@ -1239,7 +1240,9 @@ mod tests {
             "∀ x ∈ ℝ, α + β ≠ ∞"
         );
 
-        let cases = render_tex_display(r"\begin{cases} 1 & n = 0 \\ n \cdot (n-1)! & n > 0 \end{cases}");
+        let cases = render_tex_display(
+            r"\begin{cases} 1 & n = 0 \\ n \cdot (n-1)! & n > 0 \end{cases}",
+        );
         assert!(cases.contains("⎧ 1, n = 0"));
         assert!(cases.contains("⎩ n · (n-1)!, n > 0"));
 
@@ -1256,13 +1259,25 @@ mod tests {
             vec![MathSegment::Text("Ticket costs $5 and $10 today.".to_string())]
         );
 
-        let mixed = split_math_segments(r"Given $x^2 + y^2 = r^2$ and \(\alpha \le \beta\), we get $$E = mc^2$$.");
-        assert!(mixed.iter().any(|s| matches!(s, MathSegment::Inline { rendered, .. } if rendered == "x² + y² = r²")));
-        assert!(mixed.iter().any(|s| matches!(s, MathSegment::Inline { rendered, .. } if rendered == "α ≤ β")));
-        assert!(mixed.iter().any(|s| matches!(s, MathSegment::Display { rendered, .. } if rendered == "E = mc²")));
+        let mixed = split_math_segments(
+            r"Given $x^2 + y^2 = r^2$ and \(\alpha \le \beta\), we get $$E = mc^2$$.",
+        );
+        assert!(mixed.iter().any(
+            |s| matches!(s, MathSegment::Inline { rendered, .. } if rendered == "x² + y² = r²")
+        ));
+        assert!(
+            mixed
+                .iter()
+                .any(|s| matches!(s, MathSegment::Inline { rendered, .. } if rendered == "α ≤ β"))
+        );
+        assert!(mixed.iter().any(
+            |s| matches!(s, MathSegment::Display { rendered, .. } if rendered == "E = mc²")
+        ));
 
         let cf = split_math_segments(r"Compute $$$1 \le n \le 10^5$$$ now.");
-        assert!(cf.iter().any(|s| matches!(s, MathSegment::Inline { rendered, .. } if rendered == "1 ≤ n ≤ 10⁵")));
+        assert!(cf.iter().any(
+            |s| matches!(s, MathSegment::Inline { rendered, .. } if rendered == "1 ≤ n ≤ 10⁵")
+        ));
     }
 
     #[test]

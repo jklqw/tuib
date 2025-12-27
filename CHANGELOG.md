@@ -2,6 +2,9 @@
 
 All notable milestones of `tui-browser`, organized by incremental development phase.
 
+## [1.2.2] — Rustfmt CI Formatting Fix
+- Fixed all `cargo fmt --all -- --check` formatting diffs reported by GitHub Actions CI across `browser-core`, `browser-widgets`, and `browser-tui`.
+
 ## [1.2.1] — Clippy Polish (`-D warnings`)
 - Refactored `browser-core::github::parse_github_blob` / `assemble_blob_document` / `build_blob_nav` to take a `BlobTarget` struct (fixing `clippy::too_many_arguments`).
 - Simplified boolean return in `browser-core::math::looks_like_inline_math` (fixing `clippy::needless_bool`) and used `is_multiple_of(2)` for escape parity checks.

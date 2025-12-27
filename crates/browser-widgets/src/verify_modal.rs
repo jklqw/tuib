@@ -202,7 +202,13 @@ fn tail_cols(text: &str, max_cols: usize) -> String {
     }
     let single_line: String = text
         .chars()
-        .map(|c| if matches!(c, '\n' | '\r' | '\t') { ' ' } else { c })
+        .map(|c| {
+            if matches!(c, '\n' | '\r' | '\t') {
+                ' '
+            } else {
+                c
+            }
+        })
         .collect();
     if UnicodeWidthStr::width(single_line.as_str()) <= max_cols {
         return single_line;

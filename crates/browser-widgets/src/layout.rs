@@ -1559,7 +1559,11 @@ mod tests {
         let layout = DocumentLayout::compute(&doc, 60);
         // All 3 links fit on a single horizontal row (row 0)!
         assert_eq!(layout.lines.len(), 1);
-        assert!(layout.lines[0].plain_text().contains("Home · Contests · Problemset"));
+        assert!(
+            layout.lines[0]
+                .plain_text()
+                .contains("Home · Contests · Problemset")
+        );
         assert_eq!(layout.link_at(0, 2), Some(0)); // "Home" starts after 2-space indent
         assert_eq!(layout.link_at(0, 9), Some(1)); // "Contests" after " · "
     }

@@ -303,7 +303,12 @@ async fn end_to_end_http_cookies_cache_304_forms_feeds_downloads_and_caps() {
         .unwrap();
     assert!(verified.challenge.is_none());
     assert_eq!(verified.document.title, "Verified Access");
-    assert!(verified.document.debug_summary().contains("Passed Cloudflare"));
+    assert!(
+        verified
+            .document
+            .debug_summary()
+            .contains("Passed Cloudflare")
+    );
 
     let rss_doc = client
         .load_document(&Url::from_file_path(rss_path).unwrap())

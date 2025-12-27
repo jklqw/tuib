@@ -2856,7 +2856,8 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
                     state.status_message = status;
                 }
             }
-            if challenge.is_none() && state.record_global_history
+            if challenge.is_none()
+                && state.record_global_history
                 && let Some(ref url) = final_url
                 && matches!(url.scheme(), "http" | "https")
                 && state.global_history.record_visit(url.as_str(), &title)

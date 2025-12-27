@@ -209,9 +209,7 @@ impl DocumentView<'_> {
                 .unwrap_or(0);
 
             let vis_start = hit.col_start.max(skip_x);
-            let vis_end = hit
-                .col_end
-                .min(skip_x.saturating_add(inner.width as usize));
+            let vis_end = hit.col_end.min(skip_x.saturating_add(inner.width as usize));
             if vis_start >= vis_end {
                 continue;
             }

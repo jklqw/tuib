@@ -161,10 +161,7 @@ pub fn parse_verification_input(raw: &str) -> Result<VerificationPayload, CoreEr
     }
 
     let lower = trimmed.to_ascii_lowercase();
-    if lower.starts_with("curl ")
-        || lower.starts_with("curl\t")
-        || lower.starts_with("curl.exe ")
-    {
+    if lower.starts_with("curl ") || lower.starts_with("curl\t") || lower.starts_with("curl.exe ") {
         return parse_curl_command(trimmed);
     }
 
@@ -273,13 +270,8 @@ fn apply_curl_header(header_line: &str, payload: &mut VerificationPayload) {
     match name.as_str() {
         "cookie" => parse_cookie_pairs_into(&val, &mut payload.cookies),
         "user-agent" => payload.user_agent = Some(val),
-        "accept-language"
-        | "sec-ch-ua"
-        | "sec-ch-ua-mobile"
-        | "sec-ch-ua-platform"
-        | "sec-fetch-dest"
-        | "sec-fetch-mode"
-        | "sec-fetch-site" => {
+        "accept-language" | "sec-ch-ua" | "sec-ch-ua-mobile" | "sec-ch-ua-platform"
+        | "sec-fetch-dest" | "sec-fetch-mode" | "sec-fetch-site" => {
             payload.extra_headers.retain(|(k, _)| k != &name);
             payload.extra_headers.push((name, val));
         }
@@ -459,14 +451,18 @@ mod tests {
             Some("Mozilla/5.0 (X11; Linux x86_64; rv:135.0) Gecko/20100101 Firefox/135.0")
         );
         assert_eq!(payload.cookies.len(), 2);
-        assert!(payload
-            .cookies
-            .iter()
-            .any(|(k, v)| k == "cf_clearance" && v == "tok_999_xyz"));
-        assert!(payload
-            .extra_headers
-            .iter()
-            .any(|(k, v)| k == "accept-language" && v == "en-US,en;q=0.5"));
+        assert!(
+            payload
+                .cookies
+                .iter()
+                .any(|(k, v)| k == "cf_clearance" && v == "tok_999_xyz")
+        );
+        assert!(
+            payload
+                .extra_headers
+                .iter()
+                .any(|(k, v)| k == "accept-language" && v == "en-US,en;q=0.5")
+        );
     }
 
     #[test]

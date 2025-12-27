@@ -502,12 +502,8 @@ fn github_repo_blob_and_issue_pages_extract_cleanly() {
         .expect("expected blob CodeBlock");
     assert_eq!(code.0, Some("toml"));
     assert!(code.1.contains("1 | [workspace]"));
-    assert!(
-        blob_doc
-            .links
-            .iter()
-            .any(|l| l.href.as_str() == "https://raw.githubusercontent.com/erikjuhani/basalt/main/Cargo.toml")
-    );
+    assert!(blob_doc.links.iter().any(|l| l.href.as_str()
+        == "https://raw.githubusercontent.com/erikjuhani/basalt/main/Cargo.toml"));
 
     let issue_url = Url::parse("https://github.com/erikjuhani/basalt/issues/42").unwrap();
     let issue_doc = parse_html(&fixture("github_issue.html"), Some(&issue_url));
