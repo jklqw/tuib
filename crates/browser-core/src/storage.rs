@@ -343,11 +343,11 @@ impl GlobalHistoryStore {
         passphrase: Option<&str>,
     ) -> Result<Self, CoreError> {
         if !path.exists() {
-            return Ok(Self::new());
+            return Ok(Self::new(DEFAULT_MAX_HISTORY_ENTRIES));
         }
         let bytes = read_protected_bytes(path, passphrase)?;
         let raw = String::from_utf8_lossy(&bytes);
-        let mut store = Self::new();
+        let mut store = Self::new(DEFAULT_MAX_HISTORY_ENTRIES);
         for line in raw.lines() {
             let trimmed = line.trim();
             if trimmed.is_empty() {

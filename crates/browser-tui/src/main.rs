@@ -116,9 +116,7 @@ async fn main() -> ExitCode {
         .as_deref()
         .or(cfg.passphrase_env.as_deref())
         .unwrap_or("TUI_BROWSER_PASSPHRASE");
-    let storage_passphrase = std::env::var(pass_env_name)
-        .ok()
-        .filter(|p| !p.is_empty());
+    let storage_passphrase = std::env::var(pass_env_name).ok().filter(|p| !p.is_empty());
 
     let proxy = cli.proxy.clone().or(cfg.proxy.clone());
     let privacy = PrivacyConfig {
@@ -141,10 +139,7 @@ async fn main() -> ExitCode {
         solver_url: cli.solver_url.clone().or(cfg.challenge_solver_url.clone()),
     };
 
-    let proto_raw = cli
-        .image_protocol
-        .as_deref()
-        .unwrap_or(&cfg.image_protocol);
+    let proto_raw = cli.image_protocol.as_deref().unwrap_or(&cfg.image_protocol);
     let image_protocol = match ImageProtocol::from_name(proto_raw) {
         Some(p) => p,
         None => {
@@ -372,12 +367,12 @@ async fn run_tui(
     };
     let global_history =
         match GlobalHistoryStore::load_from_file_encrypted(&storage_paths.history, pass) {
-        Ok(store) => store,
-        Err(err) => {
-            warn!(error = %err, "failed to load global history; starting empty");
-            GlobalHistoryStore::default()
-        }
-    };
+            Ok(store) => store,
+            Err(err) => {
+                warn!(error = %err, "failed to load global history; starting empty");
+                GlobalHistoryStore::default()
+            }
+        };
 
     let mut terminal = TerminalGuard::enter(mouse_enabled);
     let initial_size = terminal.size()?;
@@ -506,8 +501,8 @@ async fn run_tui(
 
     if restore_session {
         let snap = state.to_session_snapshot();
-        if let Err(err) = snap
-            .save_to_file_encrypted(&storage_paths.session, storage_paths.passphrase.as_deref())
+        if let Err(err) =
+            snap.save_to_file_encrypted(&storage_paths.session, storage_paths.passphrase.as_deref())
         {
             warn!(error = %err, "failed to save session snapshot");
         }

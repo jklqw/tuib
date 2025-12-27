@@ -198,16 +198,16 @@ fn arabic_forms(ch: char) -> Option<ArabicForms> {
         '\u{0627}' => right_only('\u{FE8D}', '\u{FE8E}'), // ا
         // Core Arabic letters
         '\u{0628}' => dual('\u{FE8F}', '\u{FE90}', '\u{FE91}', '\u{FE92}'), // ب
-        '\u{0629}' => right_only('\u{FE93}', '\u{FE94}'), // ة
+        '\u{0629}' => right_only('\u{FE93}', '\u{FE94}'),                   // ة
         '\u{062A}' => dual('\u{FE95}', '\u{FE96}', '\u{FE97}', '\u{FE98}'), // ت
         '\u{062B}' => dual('\u{FE99}', '\u{FE9A}', '\u{FE9B}', '\u{FE9C}'), // ث
         '\u{062C}' => dual('\u{FE9D}', '\u{FE9E}', '\u{FE9F}', '\u{FEA0}'), // ج
         '\u{062D}' => dual('\u{FEA1}', '\u{FEA2}', '\u{FEA3}', '\u{FEA4}'), // ح
         '\u{062E}' => dual('\u{FEA5}', '\u{FEA6}', '\u{FEA7}', '\u{FEA8}'), // خ
-        '\u{062F}' => right_only('\u{FEA9}', '\u{FEAA}'), // د
-        '\u{0630}' => right_only('\u{FEAB}', '\u{FEAC}'), // ذ
-        '\u{0631}' => right_only('\u{FEAD}', '\u{FEAE}'), // ر
-        '\u{0632}' => right_only('\u{FEAF}', '\u{FEB0}'), // ز
+        '\u{062F}' => right_only('\u{FEA9}', '\u{FEAA}'),                   // د
+        '\u{0630}' => right_only('\u{FEAB}', '\u{FEAC}'),                   // ذ
+        '\u{0631}' => right_only('\u{FEAD}', '\u{FEAE}'),                   // ر
+        '\u{0632}' => right_only('\u{FEAF}', '\u{FEB0}'),                   // ز
         '\u{0633}' => dual('\u{FEB1}', '\u{FEB2}', '\u{FEB3}', '\u{FEB4}'), // س
         '\u{0634}' => dual('\u{FEB5}', '\u{FEB6}', '\u{FEB7}', '\u{FEB8}'), // ش
         '\u{0635}' => dual('\u{FEB9}', '\u{FEBA}', '\u{FEBB}', '\u{FEBC}'), // ص
@@ -224,17 +224,17 @@ fn arabic_forms(ch: char) -> Option<ArabicForms> {
         '\u{0645}' => dual('\u{FEE1}', '\u{FEE2}', '\u{FEE3}', '\u{FEE4}'), // م
         '\u{0646}' => dual('\u{FEE5}', '\u{FEE6}', '\u{FEE7}', '\u{FEE8}'), // ن
         '\u{0647}' => dual('\u{FEE9}', '\u{FEEA}', '\u{FEEB}', '\u{FEEC}'), // ه
-        '\u{0648}' => right_only('\u{FEED}', '\u{FEEE}'), // و
-        '\u{0649}' => right_only('\u{FEEF}', '\u{FEF0}'), // ى
+        '\u{0648}' => right_only('\u{FEED}', '\u{FEEE}'),                   // و
+        '\u{0649}' => right_only('\u{FEEF}', '\u{FEF0}'),                   // ى
         '\u{064A}' => dual('\u{FEF1}', '\u{FEF2}', '\u{FEF3}', '\u{FEF4}'), // ي
         // Persian / extended letters
         '\u{067E}' => dual('\u{FB56}', '\u{FB57}', '\u{FB58}', '\u{FB59}'), // پ
         '\u{0686}' => dual('\u{FB7A}', '\u{FB7B}', '\u{FB7C}', '\u{FB7D}'), // چ
-        '\u{0698}' => right_only('\u{FB8A}', '\u{FB8B}'), // ژ
+        '\u{0698}' => right_only('\u{FB8A}', '\u{FB8B}'),                   // ژ
         '\u{06A9}' => dual('\u{FB8E}', '\u{FB8F}', '\u{FB90}', '\u{FB91}'), // ک
         '\u{06AF}' => dual('\u{FB92}', '\u{FB93}', '\u{FB94}', '\u{FB95}'), // گ
         '\u{06CC}' => dual('\u{FBFC}', '\u{FBFD}', '\u{FBFE}', '\u{FBFF}'), // ی
-        '\u{06C0}' => right_only('\u{FBA4}', '\u{FBA5}'), // ۀ
+        '\u{06C0}' => right_only('\u{FBA4}', '\u{FBA5}'),                   // ۀ
         _ => return None,
     })
 }

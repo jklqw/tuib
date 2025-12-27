@@ -65,7 +65,7 @@ impl SavedArchive {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0);
-        let slug = sanitize_filename(&doc.title);
+        let slug = sanitize_filename(&doc.title, 60);
         let id = format!("{slug}-{now}");
         let html_filename = format!("{id}.html");
         let snapshot_path = dir.join(&html_filename);
@@ -243,7 +243,12 @@ mod tests {
         assert_eq!(page.links.len(), 1);
         assert_eq!(page.links[0].href.scheme(), "file");
 
-        assert!(reloaded.clone().remove_entry(&dir, &entry.id, Some("test-pass")).unwrap());
+        assert!(
+            reloaded
+                .clone()
+                .remove_entry(&dir, &entry.id, Some("test-pass"))
+                .unwrap()
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }

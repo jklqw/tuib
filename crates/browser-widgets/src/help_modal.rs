@@ -129,8 +129,14 @@ fn help_sections() -> &'static [(&'static str, &'static [(&'static str, &'static
                     "B / gh (Ctrl+h)",
                     "Open fuzzy-filter Bookmarks / Global History modal",
                 ),
-                ("|", "Pipe active page text/Markdown into any CLI command -> new tab"),
-                ("A", "Save active page to Offline Reading Archive (about:saved)"),
+                (
+                    "|",
+                    "Pipe active page text/Markdown into any CLI command -> new tab",
+                ),
+                (
+                    "A",
+                    "Save active page to Offline Reading Archive (about:saved)",
+                ),
                 ("I", "Toggle inline terminal images & load page images"),
                 ("T", "Cycle color theme preset (default / dark / light)"),
                 (

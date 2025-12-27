@@ -76,11 +76,7 @@ pub fn highlight_code_line(line: &str, lang: Option<&str>, theme: &Theme) -> Vec
 
     tokenize_line(code_slice, syntax, theme, &mut out);
     if out.is_empty() {
-        out.push(VirtualSpan::new(
-            "",
-            Style::default().fg(theme.fg),
-            None,
-        ));
+        out.push(VirtualSpan::new("", Style::default().fg(theme.fg), None));
     }
     out
 }
@@ -89,10 +85,7 @@ fn split_line_number_gutter(line: &str) -> Option<(&str, &str)> {
     let pipe = line.find(" | ")?;
     let left = &line[..pipe];
     let trimmed = left.trim();
-    if !trimmed.is_empty()
-        && trimmed.len() <= 6
-        && trimmed.chars().all(|c| c.is_ascii_digit())
-    {
+    if !trimmed.is_empty() && trimmed.len() <= 6 && trimmed.chars().all(|c| c.is_ascii_digit()) {
         return Some((&line[..pipe + 3], &line[pipe + 3..]));
     }
     None
@@ -141,17 +134,13 @@ fn tokenize_line(line: &str, lang: SyntaxLang, theme: &Theme, out: &mut Vec<Virt
     // Leading TOML section header `[section]`
     if lang == SyntaxLang::Toml {
         let trimmed = line.trim_start();
-        if trimmed.starts_with('[') && !trimmed.starts_with("#") {
+        if trimmed.starts_with('[') && !trimmed.starts_with('#') {
             let lead = line.len() - trimmed.len();
             if lead > 0 {
                 out.push(VirtualSpan::new(&line[..lead], plain_style, None));
             }
             if let Some(comment_pos) = trimmed.find('#') {
-                out.push(VirtualSpan::new(
-                    &trimmed[..comment_pos],
-                    kw_style,
-                    None,
-                ));
+                out.push(VirtualSpan::new(&trimmed[..comment_pos], kw_style, None));
                 out.push(VirtualSpan::new(
                     &trimmed[comment_pos..],
                     comment_style,
@@ -264,9 +253,7 @@ fn tokenize_line(line: &str, lang: SyntaxLang, theme: &Theme, out: &mut Vec<Virt
         }
 
         // 5. Numeric literals (decimal, hex 0x.., binary 0b.., Verilog 16'hFF)
-        if bytes[i].is_ascii_digit()
-            && (i == 0 || !is_ident_continue(bytes[i - 1]))
-        {
+        if bytes[i].is_ascii_digit() && (i == 0 || !is_ident_continue(bytes[i - 1])) {
             let mut end = i + 1;
             while end < len
                 && (bytes[end].is_ascii_alphanumeric()
@@ -706,10 +693,22 @@ mod tests {
         );
         assert_eq!(rs[0].text, " 12 | ");
         assert_eq!(rs[0].style.fg, Some(theme.muted));
-        assert!(rs.iter().any(|s| s.text == "pub" && s.style.fg == Some(theme.accent)));
-        assert!(rs.iter().any(|s| s.text == "i32" && s.style.fg == Some(theme.heading_2)));
-        assert!(rs.iter().any(|s| s.text == "1" && s.style.fg == Some(theme.warning)));
-        assert!(rs.iter().any(|s| s.text == "// ok" && s.style.fg == Some(theme.muted)));
+        assert!(
+            rs.iter()
+                .any(|s| s.text == "pub" && s.style.fg == Some(theme.accent))
+        );
+        assert!(
+            rs.iter()
+                .any(|s| s.text == "i32" && s.style.fg == Some(theme.heading_2))
+        );
+        assert!(
+            rs.iter()
+                .any(|s| s.text == "1" && s.style.fg == Some(theme.warning))
+        );
+        assert!(
+            rs.iter()
+                .any(|s| s.text == "// ok" && s.style.fg == Some(theme.muted))
+        );
 
         let plus = highlight_code_line("+    let x = 42;", Some("diff"), &theme);
         assert_eq!(plus[0].style.fg, Some(theme.success));
@@ -723,11 +722,23 @@ mod tests {
     fn highlights_verilog_and_python_without_panicking() {
         let theme = Theme::default();
         let sv = highlight_code_line("always_ff @(posedge clk) q <= 16'hFF;", Some("sv"), &theme);
-        assert!(sv.iter().any(|s| s.text == "always_ff" && s.style.fg == Some(theme.accent)));
-        assert!(sv.iter().any(|s| s.text == "16'hFF" && s.style.fg == Some(theme.warning)));
+        assert!(
+            sv.iter()
+                .any(|s| s.text == "always_ff" && s.style.fg == Some(theme.accent))
+        );
+        assert!(
+            sv.iter()
+                .any(|s| s.text == "16'hFF" && s.style.fg == Some(theme.warning))
+        );
 
         let py = highlight_code_line("def fib(n: int): return \"ok\" # done", Some("py"), &theme);
-        assert!(py.iter().any(|s| s.text == "def" && s.style.fg == Some(theme.accent)));
-        assert!(py.iter().any(|s| s.text == "\"ok\"" && s.style.fg == Some(theme.success)));
+        assert!(
+            py.iter()
+                .any(|s| s.text == "def" && s.style.fg == Some(theme.accent))
+        );
+        assert!(
+            py.iter()
+                .any(|s| s.text == "\"ok\"" && s.style.fg == Some(theme.success))
+        );
     }
 }

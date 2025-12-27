@@ -3070,7 +3070,11 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
                 .tabs
                 .active_mut()
                 .ensure_layout_with_theme(w, tv, theme);
-            let label = if state.theme.bidi_shaping { "ON" } else { "OFF" };
+            let label = if state.theme.bidi_shaping {
+                "ON"
+            } else {
+                "OFF"
+            };
             let msg = format!("BiDi / RTL text shaping: {label}");
             state.status_message = msg.clone();
             state.push_toast(msg, ToastLevel::Info);

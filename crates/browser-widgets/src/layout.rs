@@ -313,8 +313,7 @@ impl DocumentLayout {
             .iter()
             .map(VirtualLine::plain_text)
             .collect::<Vec<_>>()
-            .join("
-")
+            .join("\n")
     }
 
     pub fn dump_text(&self) -> String {

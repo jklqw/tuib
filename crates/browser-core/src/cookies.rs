@@ -276,7 +276,7 @@ impl CookieJar {
             if trimmed.is_empty() || trimmed.starts_with('#') {
                 continue;
             }
-            let parts: Vec<&str> = trimmed.split('	').collect();
+            let parts: Vec<&str> = trimmed.split('\t').collect();
             if parts.len() < 7 {
                 continue;
             }
@@ -314,8 +314,7 @@ impl CookieJar {
         passphrase: Option<&str>,
     ) -> Result<usize, CoreError> {
         let now = now_unix_secs();
-        let mut out = String::from("# Netscape HTTP Cookie File (tui-browser)
-");
+        let mut out = String::from("# Netscape HTTP Cookie File (tui-browser)\n");
         let mut count = 0usize;
         for c in &self.cookies {
             if c.expires_at_unix.is_some_and(|e| e <= now) {
@@ -330,8 +329,7 @@ impl CookieJar {
             let secure = if c.secure { "TRUE" } else { "FALSE" };
             let exp = c.expires_at_unix.unwrap_or(0);
             out.push_str(&format!(
-                "{dom}	{include_sub}	{}	{secure}	{exp}	{}	{}
-",
+                "{dom}\t{include_sub}\t{}\t{secure}\t{exp}\t{}\t{}\n",
                 c.path, c.name, c.value
             ));
             count += 1;

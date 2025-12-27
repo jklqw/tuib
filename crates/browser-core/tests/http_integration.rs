@@ -323,7 +323,10 @@ async fn privacy_shield_blocks_tracker_domains_and_toggles_live() {
     let client = HttpClient::with_defaults().unwrap();
     let tracker = Url::parse("https://pagead2.googlesyndication.com/pagead/js").unwrap();
     let err = client.load_document(&tracker).await.unwrap_err();
-    assert!(matches!(err, browser_core::CoreError::BlockedByTracker { .. }));
+    assert!(matches!(
+        err,
+        browser_core::CoreError::BlockedByTracker { .. }
+    ));
 
     assert!(client.toggle_https_only());
     assert!(!client.toggle_tracker_blocker());

@@ -1152,14 +1152,13 @@ pub fn detect_lang_from_path(path: &str) -> Option<&'static str> {
     }
 }
 
-
 fn split_unified_diff_by_file(raw_diff: &str) -> Vec<(String, String)> {
     let mut sections: Vec<(String, Vec<&str>)> = Vec::new();
     for line in raw_diff.lines() {
         if let Some(rest) = line.strip_prefix("diff --git ") {
             let filename = rest
                 .split_whitespace()
-                .last()
+                .next_back()
                 .map(|p| p.strip_prefix("b/").unwrap_or(p))
                 .unwrap_or("file")
                 .to_string();
@@ -1190,7 +1189,12 @@ fn parse_github_diff_html(
         return None;
     }
 
-    let commit_title = extract_first_text(dom, ".commit-title, h1.gh-header-title, bdi")
+    let commit_title = select_first(dom, ".commit-title, h1.gh-header-title, bdi")
+        .map(|el| {
+            let raw: String = el.text().collect();
+            collapse_ws(&sanitize_inline_text(&raw))
+        })
+        .filter(|s| !s.is_empty())
         .unwrap_or_else(|| label.to_string());
     let mut doc = build_repo_scaffold(
         page_url,

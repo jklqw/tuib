@@ -2,6 +2,11 @@
 
 All notable milestones of `tui-browser`, organized by incremental development phase.
 
+## [2.0.1] — Fix `browser-core` Compile Errors & `rustfmt` Formatting
+- Fixed unescaped `\t` / `\n` literals in `cookies.rs` and `layout.rs`.
+- Fixed `sanitize_filename(&doc.title, 60)` in `archive.rs`, `GlobalHistoryStore::new(DEFAULT_MAX_HISTORY_ENTRIES)` in `storage.rs`, and `select_first(...)` in `github.rs`.
+- Applied all `cargo fmt --all -- --check` diffs across `http_integration.rs`, `app.rs`, `main.rs`, `bidi.rs`, `help_modal.rs`, `layout.rs`, and `syntax.rs`.
+
 ## [2.0.0] — Phase 15: Pipe to CLI (`|`), Offline Reading Archive (`about:saved`) & Encrypted Local Storage
 - **Pipe Active Page to External CLI (`|` / `:pipe` / `:pipe-md`):** Sends the active page's clean plain text or Markdown into any local command's stdin via shell-free argv tokenization (capped at 2 MiB stdout) and opens the result in a new browser tab.
 - **Offline Reading Archive (`browser-core::archive`, `A` / `:save-offline` / `about:saved`):** Saves self-contained local HTML snapshots and metadata under `$XDG_DATA_HOME/tui-browser/saved/` and renders `about:saved` with clickable `file://` links for instant offline browsing.
