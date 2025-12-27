@@ -108,13 +108,16 @@ impl Tab {
     }
 
     pub fn active_document_mut(&mut self) -> &mut Document {
-        if self.source_mode && self.source_document.is_some() {
-            return self.source_document.as_mut().expect("checked");
+        match (
+            self.source_mode,
+            self.source_document.as_mut(),
+            self.reader_mode,
+            self.reader_document.as_mut(),
+        ) {
+            (true, Some(src_doc), _, _) => src_doc,
+            (_, _, true, Some(reader_doc)) => reader_doc,
+            _ => &mut self.full_document,
         }
-        if self.reader_mode && self.reader_document.is_some() {
-            return self.reader_document.as_mut().expect("checked");
-        }
-        &mut self.full_document
     }
 
     pub fn invalidate_layout(&mut self, viewport_width: u16, theme_version: u64, theme: &Theme) {

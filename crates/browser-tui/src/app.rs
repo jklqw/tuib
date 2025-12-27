@@ -2057,9 +2057,7 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
             None
         }
         Message::ActivateFocusedField => {
-            let Some(field_id) = state.tabs.active().focused_field else {
-                return None;
-            };
+            let field_id = state.tabs.active().focused_field?;
             let vw = state.viewport_width;
             let kind_tag = state
                 .tabs
@@ -2127,9 +2125,7 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
             }
         }
         Message::FormCycleSelect { forward } => {
-            let Some(field_id) = state.tabs.active().focused_field else {
-                return None;
-            };
+            let field_id = state.tabs.active().focused_field?;
             let vw = state.viewport_width;
             let tv = state.theme_version;
             let theme = &state.theme;
@@ -2320,9 +2316,7 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
             let Mode::Picker { kind } = state.mode else {
                 return None;
             };
-            let Some(url) = state.picker_selected_url(kind) else {
-                return None;
-            };
+            let url = state.picker_selected_url(kind)?;
             match kind {
                 PickerKind::Bookmarks => {
                     state.bookmarks.remove_by_url(&url);
@@ -2777,9 +2771,7 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
                 return None;
             }
             let tab = state.tabs.active();
-            let Some(url) = tab.current_url.clone() else {
-                return None;
-            };
+            let url = tab.current_url.clone()?;
             let tab_id = tab.id;
             state.status_message = "Applying verification credentials...".to_string();
             Some(Command::ApplyVerification {
@@ -3283,9 +3275,7 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
             let tv = state.theme_version;
             let theme = &state.theme;
             let is_active = state.tabs.active().id == tab_id;
-            let Some(tab) = state.tabs.find_by_id_mut(tab_id) else {
-                return None;
-            };
+            let tab = state.tabs.find_by_id_mut(tab_id)?;
             if request_id != tab.active_request_id {
                 return None;
             }
@@ -3361,9 +3351,7 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
             let tv = state.theme_version;
             let theme = &state.theme;
             let is_active = state.tabs.active().id == tab_id;
-            let Some(tab) = state.tabs.find_by_id_mut(tab_id) else {
-                return None;
-            };
+            let tab = state.tabs.find_by_id_mut(tab_id)?;
             if request_id != tab.active_request_id {
                 return None;
             }

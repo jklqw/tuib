@@ -2,6 +2,10 @@
 
 All notable milestones of `tui-browser`, organized by incremental development phase.
 
+## [2.0.5] — Resolve Final `browser-tui` Clippy Lints (`question_mark` & `unnecessary_unwrap`)
+- Rewrote 6 `let Some(...) = ... else { return None; };` bindings in `crates/browser-tui/src/app.rs` with `?` (`clippy::question_mark`).
+- Replaced `is_some()` + `.expect("checked")` in `Tab::active_document_mut` (`crates/browser-tui/src/tabs.rs`) with a disjoint-field `match` (`clippy::unnecessary_unwrap`).
+
 ## [2.0.4] — Fix `Command::CopyToClipboard` `label` Field in `browser-tui`
 - Passed `label` in `Message::YankNearestCodeBlock` and `Message::VisualYank` (`E0063`) and updated matching test patterns (`E0027`) in `crates/browser-tui/src/app.rs`.
 
