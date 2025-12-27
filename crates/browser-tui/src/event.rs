@@ -9,10 +9,12 @@ use tokio::{sync::mpsc, task::JoinHandle};
 #[derive(Debug)]
 pub enum AppEvent {
     PageLoaded {
+        tab_id: u64,
         request_id: u64,
         document: Box<Document>,
     },
     LoadFailed {
+        tab_id: u64,
         request_id: u64,
         target: String,
         error: String,
@@ -75,7 +77,6 @@ impl EventLoop {
         Self { tx, rx, task }
     }
 
-    /// Sender handle for spawning non-blocking background workers.
     pub fn sender(&self) -> mpsc::UnboundedSender<Event> {
         self.tx.clone()
     }

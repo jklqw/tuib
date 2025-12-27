@@ -155,6 +155,7 @@ mod tests {
                 .collect(),
             headings: Vec::new(),
             anchors: Vec::new(),
+            source_html: None,
         };
 
         let layout = DocumentLayout::compute(&doc, 16);

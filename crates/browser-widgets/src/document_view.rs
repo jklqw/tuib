@@ -10,18 +10,23 @@ use unicode_width::UnicodeWidthChar;
 use crate::{
     hints::LinkHint,
     layout::{DocumentLayout, VirtualSpan},
+    search::SearchMatch,
 };
 
 /// Scrollable document viewport backed by pre-wrapped [`DocumentLayout`] rows,
-/// supporting focused-link highlighting and Vimium-style link hint overlays.
+/// supporting focused-link highlighting, live search highlights, and Vimium hint overlays.
 pub struct DocumentView<'a> {
     layout: &'a DocumentLayout,
     title: &'a str,
+    focused: bool,
+    reader_mode: bool,
     scroll_y: usize,
     scroll_x: usize,
     focused_link: Option<usize>,
     hints: &'a [LinkHint],
     hint_typed: &'a str,
+    search_matches: &'a [SearchMatch],
+    active_search_match: Option<usize>,
 }
 
 impl<'a> DocumentView<'a> {
@@ -29,12 +34,26 @@ impl<'a> DocumentView<'a> {
         Self {
             layout,
             title,
+            focused: true,
+            reader_mode: false,
             scroll_y: 0,
             scroll_x: 0,
             focused_link: None,
             hints: &[],
             hint_typed: "",
+            search_matches: &[],
+            active_search_match: None,
         }
+    }
+
+    pub fn focused(mut self, focused: bool) -> Self {
+        self.focused = focused;
+        self
+    }
+
+    pub fn reader_mode(mut self, reader_mode: bool) -> Self {
+        self.reader_mode = reader_mode;
+        self
     }
 
     pub fn scroll(mut self, scroll_y: usize, scroll_x: usize) -> Self {
@@ -53,14 +72,32 @@ impl<'a> DocumentView<'a> {
         self.hint_typed = typed;
         self
     }
+
+    pub fn search(mut self, matches: &'a [SearchMatch], active_match: Option<usize>) -> Self {
+        self.search_matches = matches;
+        self.active_search_match = active_match;
+        self
+    }
 }
 
 impl Widget for DocumentView<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
+        let border_style = if self.focused {
+            Style::default().fg(Color::Cyan)
+        } else {
+            Style::default().fg(Color::DarkGray)
+        };
+
+        let title = if self.reader_mode {
+            format!(" {} [READER] ", self.title)
+        } else {
+            format!(" {} ", self.title)
+        };
+
         let block = Block::default()
             .borders(Borders::ALL)
-            .border_style(Style::default().fg(Color::DarkGray))
-            .title(format!(" {} ", self.title));
+            .border_style(border_style)
+            .title(title);
 
         let inner = block.inner(area);
         block.render(area, buf);
@@ -87,6 +124,18 @@ impl Widget for DocumentView<'_> {
             Line::from(spans).render(row_area, buf);
         }
 
+        if !self.search_matches.is_empty() {
+            render_search_highlights(
+                inner,
+                buf,
+                self.layout,
+                self.scroll_y,
+                self.scroll_x,
+                self.search_matches,
+                self.active_search_match,
+            );
+        }
+
         if !self.hints.is_empty() {
             render_hint_overlays(
                 inner,
@@ -101,6 +150,57 @@ impl Widget for DocumentView<'_> {
 
         if total_lines > visible_rows && area.width >= 2 && area.height >= 3 {
             render_border_scrollbar(area, buf, self.scroll_y, total_lines, visible_rows);
+        }
+    }
+}
+
+fn render_search_highlights(
+    inner: Rect,
+    buf: &mut Buffer,
+    layout: &DocumentLayout,
+    scroll_y: usize,
+    scroll_x: usize,
+    matches: &[SearchMatch],
+    active_match: Option<usize>,
+) {
+    let visible_end = scroll_y.saturating_add(inner.height as usize);
+    let inactive_style = Style::default()
+        .fg(Color::Black)
+        .bg(Color::Yellow);
+    let active_style = Style::default()
+        .fg(Color::White)
+        .bg(Color::Magenta)
+        .add_modifier(Modifier::BOLD);
+
+    for (idx, hit) in matches.iter().enumerate() {
+        if hit.row < scroll_y || hit.row >= visible_end {
+            continue;
+        }
+        let skip_x = layout
+            .lines
+            .get(hit.row)
+            .is_some_and(|l| l.scrollable_x)
+            .then_some(scroll_x)
+            .unwrap_or(0);
+
+        let vis_start = hit.col_start.max(skip_x);
+        let vis_end = hit.col_end.min(skip_x.saturating_add(inner.width as usize));
+        if vis_start >= vis_end {
+            continue;
+        }
+
+        let style = if active_match == Some(idx) {
+            active_style
+        } else {
+            inactive_style
+        };
+        let y = inner.y + (hit.row - scroll_y) as u16;
+
+        for col in vis_start..vis_end {
+            let x = inner.x + (col - skip_x) as u16;
+            if let Some(cell) = buf.cell_mut((x, y)) {
+                cell.set_style(style);
+            }
         }
     }
 }
@@ -123,9 +223,7 @@ fn render_hint_overlays(
         .fg(Color::DarkGray)
         .bg(Color::Yellow)
         .add_modifier(Modifier::BOLD);
-    let bracket_style = Style::default()
-        .fg(Color::Black)
-        .bg(Color::Yellow);
+    let bracket_style = Style::default().fg(Color::Black).bg(Color::Yellow);
 
     for hint in hints {
         if !hint.label.starts_with(typed) {
@@ -146,7 +244,7 @@ fn render_hint_overlays(
             continue;
         }
         let rel_col = hint.col - skip_x;
-        let badge_len = hint.label.len() + 2; // [label]
+        let badge_len = hint.label.len() + 2;
         let max_start = (inner.width as usize).saturating_sub(badge_len);
         let draw_col = rel_col.min(max_start);
 
@@ -223,8 +321,6 @@ fn render_border_scrollbar(
     }
 }
 
-/// Slices styled [`VirtualSpan`]s cleanly by terminal display columns (`skip_cols..skip_cols+max_cols`)
-/// so double-width Unicode characters never corrupt column alignment during horizontal panning.
 pub(crate) fn slice_spans_horizontally(
     spans: &[VirtualSpan],
     skip_cols: usize,
@@ -296,12 +392,18 @@ pub(crate) fn slice_spans_horizontally(
 
 #[cfg(test)]
 mod tests {
-    use ratatui::{buffer::Buffer, layout::Rect, style::Style, widgets::Widget};
+    use ratatui::{
+        buffer::Buffer,
+        layout::Rect,
+        style::{Color, Style},
+        widgets::Widget,
+    };
 
     use crate::{
         document_view::{DocumentView, slice_spans_horizontally},
         hints::generate_visible_hints,
         layout::{DocumentLayout, VirtualSpan},
+        search::find_matches,
     };
     use browser_core::{Block, Document, InlineSpan, Link};
     use url::Url;
@@ -315,13 +417,14 @@ mod tests {
     }
 
     #[test]
-    fn renders_hints_and_tiny_viewports_without_panicking() {
+    fn renders_search_highlights_and_hints_cleanly() {
         let doc = Document {
             url: None,
             title: "Links".to_string(),
             blocks: vec![Block::Paragraph(vec![
                 InlineSpan::plain("Go "),
                 InlineSpan::link("here", 0),
+                InlineSpan::plain(" and here"),
             ])],
             links: vec![Link {
                 id: 0,
@@ -330,20 +433,29 @@ mod tests {
             }],
             headings: Vec::new(),
             anchors: Vec::new(),
+            source_html: None,
         };
-        let layout = DocumentLayout::compute(&doc, 20);
+        let layout = DocumentLayout::compute(&doc, 30);
         let hints = generate_visible_hints(&layout, 0, 10);
+        let hits = find_matches(&layout, "here");
+        assert_eq!(hits.len(), 2);
 
-        let mut buf = Buffer::empty(Rect::new(0, 0, 22, 6));
+        let mut buf = Buffer::empty(Rect::new(0, 0, 32, 6));
         DocumentView::new(&layout, &doc.title)
-            .focused_link(Some(0))
-            .hints(&hints, "")
-            .render(Rect::new(0, 0, 22, 6), &mut buf);
+            .reader_mode(true)
+            .search(&hits, Some(0))
+            .render(Rect::new(0, 0, 32, 6), &mut buf);
+
+        // First match ("here" at inner col 3 -> buf x = 4, y = 1) should have active Magenta bg.
+        assert_eq!(buf.cell((4, 1)).unwrap().bg, Color::Magenta);
+        // Second match ("here" at inner col 12 -> buf x = 13, y = 1) should have inactive Yellow bg.
+        assert_eq!(buf.cell((13, 1)).unwrap().bg, Color::Yellow);
 
         let mut tiny = Buffer::empty(Rect::new(0, 0, 2, 2));
         DocumentView::new(&layout, &doc.title)
             .scroll(999, 999)
             .hints(&hints, "")
+            .search(&hits, Some(0))
             .render(Rect::new(0, 0, 2, 2), &mut tiny);
     }
 }

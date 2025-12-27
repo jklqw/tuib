@@ -3,6 +3,7 @@ use url::Url;
 
 use crate::{
     document::{Anchor, Block, Document, Heading, InlineSpan, Link, SpanStyle, fallback_title},
+    reader::is_reader_clutter_element,
     sanitize::{sanitize_inline_text, sanitize_terminal_text},
 };
 
@@ -11,12 +12,14 @@ pub const DEFAULT_MAX_DOM_DEPTH: usize = 128;
 #[derive(Debug, Clone, Copy)]
 pub struct ParseOptions {
     pub max_depth: usize,
+    pub reader_pruning: bool,
 }
 
 impl Default for ParseOptions {
     fn default() -> Self {
         Self {
             max_depth: DEFAULT_MAX_DOM_DEPTH,
+            reader_pruning: false,
         }
     }
 }
@@ -33,14 +36,34 @@ pub fn parse_html_with_options(
     options: ParseOptions,
 ) -> Document {
     let dom = Html::parse_document(html);
-    let base_url = resolve_base_url(&dom, page_url);
-    let title = extract_title(&dom)
+    let body_selector = Selector::parse("body").expect("static selector");
+    let root = dom
+        .select(&body_selector)
+        .next()
+        .unwrap_or_else(|| dom.root_element());
+
+    let mut doc = parse_subtree(&dom, root, page_url, options);
+    doc.source_html = Some(html.to_string());
+    doc
+}
+
+/// Parses a chosen DOM subtree (such as an `<article>` or `<main>` candidate for Reader Mode)
+/// while inheriting `<title>` and `<base href>` from the full parsed [`Html`] document.
+pub(crate) fn parse_subtree(
+    dom: &Html,
+    root: ElementRef<'_>,
+    page_url: Option<&Url>,
+    options: ParseOptions,
+) -> Document {
+    let base_url = resolve_base_url(dom, page_url);
+    let title = extract_title(dom)
         .filter(|t| !t.is_empty())
         .unwrap_or_else(|| fallback_title(page_url, "Untitled"));
 
     let mut parser = DomWalker {
         base_url,
         max_depth: options.max_depth,
+        reader_pruning: options.reader_pruning,
         blocks: Vec::new(),
         links: Vec::new(),
         headings: Vec::new(),
@@ -48,12 +71,7 @@ pub fn parse_html_with_options(
         inline: InlineBuilder::default(),
     };
 
-    let body_selector = Selector::parse("body").expect("static selector");
-    if let Some(body) = dom.select(&body_selector).next() {
-        parser.walk_element(body, InlineCtx::default(), 0);
-    } else {
-        parser.walk_element(dom.root_element(), InlineCtx::default(), 0);
-    }
+    parser.walk_element(root, InlineCtx::default(), 0);
     parser.flush_paragraph();
 
     Document {
@@ -63,10 +81,11 @@ pub fn parse_html_with_options(
         links: parser.links,
         headings: parser.headings,
         anchors: parser.anchors,
+        source_html: None,
     }
 }
 
-fn resolve_base_url(dom: &Html, page_url: Option<&Url>) -> Option<Url> {
+pub(crate) fn resolve_base_url(dom: &Html, page_url: Option<&Url>) -> Option<Url> {
     let base_selector = Selector::parse("base[href]").expect("static selector");
     if let Some(base_el) = dom.select(&base_selector).next()
         && let Some(raw_href) = base_el.value().attr("href")
@@ -84,7 +103,7 @@ fn resolve_base_url(dom: &Html, page_url: Option<&Url>) -> Option<Url> {
     page_url.cloned()
 }
 
-fn extract_title(dom: &Html) -> Option<String> {
+pub(crate) fn extract_title(dom: &Html) -> Option<String> {
     let title_selector = Selector::parse("title").expect("static selector");
     let title_el = dom.select(&title_selector).next()?;
     let raw: String = title_el.text().collect();
@@ -144,7 +163,6 @@ impl InlineBuilder {
                     last.text.push_str(&joined);
                 }
             } else {
-                // Keep inter-link / inter-style separating spaces unstyled and unlinked.
                 self.push_span(" ".to_string(), SpanStyle::default(), None);
                 self.push_span(joined, style.clone(), link_id);
             }
@@ -194,6 +212,7 @@ impl InlineBuilder {
 struct DomWalker {
     base_url: Option<Url>,
     max_depth: usize,
+    reader_pruning: bool,
     blocks: Vec<Block>,
     links: Vec<Link>,
     headings: Vec<Heading>,
@@ -207,6 +226,17 @@ impl DomWalker {
             let spans = self.inline.take();
             self.blocks.push(Block::Paragraph(spans));
         }
+    }
+
+    fn should_skip(&self, el: ElementRef<'_>, depth: usize) -> bool {
+        if should_skip_element(el) {
+            return true;
+        }
+        // Never skip the selected root (depth == 0) in reader mode; prune noisy descendants.
+        if self.reader_pruning && depth > 0 && is_reader_clutter_element(el) {
+            return true;
+        }
+        false
     }
 
     fn record_anchor(&mut self, el: ElementRef<'_>, block_index: usize) {
@@ -252,7 +282,7 @@ impl DomWalker {
         if depth > self.max_depth {
             return;
         }
-        if should_skip_element(el) {
+        if self.should_skip(el, depth) {
             return;
         }
 
@@ -342,7 +372,6 @@ impl DomWalker {
                 self.walk_children(el, ctx, depth + 1);
                 self.flush_paragraph();
             }
-            // Structural block containers
             "div" | "section" | "article" | "main" | "header" | "footer" | "nav" | "aside"
             | "figure" | "figcaption" | "details" | "summary" | "address" | "dl" | "dt" | "dd"
             | "body" | "html" | "form" | "fieldset" => {
@@ -351,7 +380,6 @@ impl DomWalker {
                 self.walk_children(el, ctx, depth + 1);
                 self.flush_paragraph();
             }
-            // Inline formatting & links
             "a" => {
                 self.record_anchor(el, self.blocks.len());
                 self.walk_link_into_self(el, ctx, depth + 1);
@@ -448,7 +476,7 @@ impl DomWalker {
         depth: usize,
         out: &mut InlineBuilder,
     ) {
-        if depth > self.max_depth || should_skip_element(el) {
+        if depth > self.max_depth || self.should_skip(el, depth) {
             return;
         }
 
@@ -461,7 +489,7 @@ impl DomWalker {
                     let Some(child_el) = ElementRef::wrap(child) else {
                         continue;
                     };
-                    if should_skip_element(child_el) {
+                    if self.should_skip(child_el, depth) {
                         continue;
                     }
                     let tag = child_el.value().name().to_ascii_lowercase();
@@ -550,7 +578,7 @@ impl DomWalker {
             let Some(child_el) = ElementRef::wrap(child) else {
                 continue;
             };
-            if should_skip_element(child_el) {
+            if self.should_skip(child_el, depth) {
                 continue;
             }
             if child_el.value().name().eq_ignore_ascii_case("li") {
@@ -586,7 +614,7 @@ impl DomWalker {
                 let Some(cell_el) = ElementRef::wrap(child) else {
                     continue;
                 };
-                if should_skip_element(cell_el) {
+                if self.should_skip(cell_el, depth) {
                     continue;
                 }
                 let cell_tag = cell_el.value().name().to_ascii_lowercase();
@@ -674,7 +702,7 @@ fn detect_lang_class(el: ElementRef<'_>) -> Option<String> {
     None
 }
 
-fn should_skip_element(el: ElementRef<'_>) -> bool {
+pub(crate) fn should_skip_element(el: ElementRef<'_>) -> bool {
     let val = el.value();
     let tag = val.name().to_ascii_lowercase();
     if matches!(
@@ -731,9 +759,7 @@ fn collect_link_text_from_block<'a>(
     out: &mut Vec<&'a str>,
 ) {
     match block {
-        Block::Heading { spans, .. }
-        | Block::Paragraph(spans)
-        | Block::Quote(spans) => {
+        Block::Heading { spans, .. } | Block::Paragraph(spans) | Block::Quote(spans) => {
             for s in spans {
                 if s.link_id == Some(link_id) {
                     out.push(&s.text);

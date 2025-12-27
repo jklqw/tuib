@@ -1,8 +1,8 @@
 use browser_core::{
-    DEFAULT_SEARCH_ENGINE_TEMPLATE, Document, History, is_same_document_url, resolve_address_input,
+    DEFAULT_SEARCH_ENGINE_TEMPLATE, Document, is_same_document_url, resolve_address_input,
 };
 use browser_widgets::{
-    AddressBar, DocumentLayout, DocumentView, HintMatch, LayoutCache, LinkHint, StatusBar,
+    AddressBar, DocumentView, HintMatch, LinkHint, OutlinePane, StatusBar, TabBar,
     generate_visible_hints, match_hints,
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -13,29 +13,50 @@ use ratatui::{
 };
 use url::Url;
 
+use crate::tabs::{PendingRestore, TabManager};
+
 const HORIZONTAL_STEP: usize = 4;
+const OUTLINE_PANE_WIDTH: u16 = 28;
+const MIN_WIDTH_FOR_OUTLINE: u16 = 50;
+
+/// Strict focus owner within Normal mode (Basalt-style pane routing).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FocusTarget {
+    Document,
+    Outline,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     Normal,
     AddressInput,
-    LinkHints,
+    LinkHints { open_in_new_tab: bool },
+    SearchInput,
 }
 
 impl Mode {
-    pub fn label(self) -> &'static str {
+    pub fn label(self, focus: FocusTarget) -> &'static str {
         match self {
-            Mode::Normal => "NORMAL",
+            Mode::Normal => match focus {
+                FocusTarget::Document => "NORMAL",
+                FocusTarget::Outline => "OUTLINE",
+            },
             Mode::AddressInput => "ADDRESS",
-            Mode::LinkHints => "HINTS",
+            Mode::LinkHints { open_in_new_tab: false } => "HINTS",
+            Mode::LinkHints { open_in_new_tab: true } => "HINTS+TAB",
+            Mode::SearchInput => "SEARCH",
         }
     }
 
-    pub fn color(self) -> Color {
+    pub fn color(self, focus: FocusTarget) -> Color {
         match self {
-            Mode::Normal => Color::Cyan,
+            Mode::Normal => match focus {
+                FocusTarget::Document => Color::Cyan,
+                FocusTarget::Outline => Color::Blue,
+            },
             Mode::AddressInput => Color::Green,
-            Mode::LinkHints => Color::Yellow,
+            Mode::LinkHints { .. } => Color::Yellow,
+            Mode::SearchInput => Color::Magenta,
         }
     }
 }
@@ -43,7 +64,7 @@ impl Mode {
 #[derive(Debug, Clone, Default)]
 pub struct AddressInputState {
     pub buffer: String,
-    pub cursor: usize, // char index in buffer
+    pub cursor: usize,
 }
 
 impl AddressInputState {
@@ -137,18 +158,22 @@ pub struct LinkHintsState {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct PendingRestore {
-    scroll_y: usize,
-    scroll_x: usize,
-    focused_link: Option<usize>,
-    fragment: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
-    Fetch { request_id: u64, url: Url },
-    CopyToClipboard { text: String, label: String },
-    OpenExternal { url: String },
+    Fetch {
+        tab_id: u64,
+        request_id: u64,
+        url: Url,
+    },
+    AbortTabFetch {
+        tab_id: u64,
+    },
+    CopyToClipboard {
+        text: String,
+        label: String,
+    },
+    OpenExternal {
+        url: String,
+    },
 }
 
 #[derive(Debug)]
@@ -164,8 +189,9 @@ pub enum Message {
     FocusNextLink,
     FocusPrevLink,
     FollowFocusedLink,
-    ClearFocus,
-    EnterLinkHints,
+    OpenFocusedLinkInNewTab,
+    ClearFocusOrSearch,
+    EnterLinkHints { open_in_new_tab: bool },
     HintChar(char),
     HintBackspace,
     CancelMode,
@@ -180,6 +206,33 @@ pub enum Message {
     AddressClear,
     AddressDeleteWord,
     AddressSubmit,
+    // Tabs
+    NewTab,
+    CloseTab,
+    ReopenClosedTab,
+    NextTab,
+    PrevTab,
+    SelectTab(usize),
+    // Outline Pane
+    ToggleOutline,
+    TogglePaneFocus,
+    FocusOutline,
+    OutlineDown,
+    OutlineUp,
+    OutlineTop,
+    OutlineBottom,
+    OutlineJump { return_focus: bool },
+    // In-page Search
+    StartSearch,
+    SearchChar(char),
+    SearchBackspace,
+    SearchCommit,
+    SearchCancel,
+    SearchNext,
+    SearchPrev,
+    // Reader Mode
+    ToggleReaderMode,
+    // History & External
     HistoryBack,
     HistoryForward,
     CopyCurrentUrl,
@@ -188,10 +241,12 @@ pub enum Message {
     Reload,
     Navigate(String),
     PageLoaded {
+        tab_id: u64,
         request_id: u64,
         document: Box<Document>,
     },
     LoadFailed {
+        tab_id: u64,
         request_id: u64,
         target: String,
         error: String,
@@ -206,25 +261,18 @@ pub enum Message {
 #[derive(Debug)]
 pub struct AppState {
     pub mode: Mode,
-    pub address: String,
+    pub focus: FocusTarget,
+    pub outline_open: bool,
+    pub tabs: TabManager,
     pub address_input: AddressInputState,
     pub link_hints: LinkHintsState,
     pub search_engine_template: String,
-    pub current_url: Option<Url>,
-    pub history: History,
-    pub document: Document,
-    pub doc_version: u64,
-    pub layout_cache: LayoutCache,
-    pub scroll_y: usize,
-    pub scroll_x: usize,
-    pub focused_link: Option<usize>,
+    pub terminal_width: u16,
+    pub terminal_height: u16,
     pub viewport_width: u16,
     pub viewport_height: u16,
     pub status_message: String,
-    pub loading: bool,
     pub spinner_frame: usize,
-    pub active_request_id: u64,
-    pending_restore: Option<PendingRestore>,
     pub pending_key: Option<char>,
     pub should_quit: bool,
 }
@@ -244,66 +292,61 @@ impl AppState {
         search_engine_template: String,
     ) -> Self {
         let (viewport_width, viewport_height) =
-            compute_viewport_inner(terminal_width, terminal_height);
-        let document = Document::welcome();
-        let start_url = document.url.clone();
-        let mut history = History::new();
-        if let Some(ref url) = start_url {
-            history.push(url.clone(), &document.title);
-        }
-        let layout_cache = LayoutCache::new(1, viewport_width, &document);
+            compute_viewport_inner(terminal_width, terminal_height, false);
+        let tabs = TabManager::new(viewport_width);
 
         Self {
             mode: Mode::Normal,
-            address: start_url
-                .as_ref()
-                .map(Url::to_string)
-                .unwrap_or_else(|| "about:start".to_string()),
+            focus: FocusTarget::Document,
+            outline_open: false,
+            tabs,
             address_input: AddressInputState::default(),
             link_hints: LinkHintsState::default(),
             search_engine_template,
-            current_url: start_url,
-            history,
-            document,
-            doc_version: 1,
-            layout_cache,
-            scroll_y: 0,
-            scroll_x: 0,
-            focused_link: None,
+            terminal_width,
+            terminal_height,
             viewport_width,
             viewport_height,
             status_message: "Ready".to_string(),
-            loading: false,
             spinner_frame: 0,
-            active_request_id: 0,
-            pending_restore: None,
             pending_key: None,
             should_quit: false,
         }
     }
 
-    pub fn layout(&mut self) -> &DocumentLayout {
-        self.layout_cache
-            .get_or_update(self.doc_version, self.viewport_width, &self.document)
+    pub fn outline_visible(&self) -> bool {
+        self.outline_open && self.terminal_width >= MIN_WIDTH_FOR_OUTLINE
     }
 
-    pub fn current_layout(&self) -> &DocumentLayout {
-        self.layout_cache.current()
-    }
-
-    pub fn focused_link_href(&self) -> Option<&str> {
-        let id = self.focused_link?;
-        self.document.links.get(id).map(|l| l.href.as_str())
+    fn refresh_viewport_dimensions(&mut self) {
+        let visible_outline = self.outline_visible();
+        let (w, h) = compute_viewport_inner(
+            self.terminal_width,
+            self.terminal_height,
+            visible_outline,
+        );
+        self.viewport_width = w;
+        self.viewport_height = h;
+        let tab = self.tabs.active_mut();
+        let layout = tab.ensure_layout(w);
+        let max_y = layout.max_scroll_y(h);
+        let max_x = layout.max_scroll_x(w);
+        tab.scroll_y = tab.scroll_y.min(max_y);
+        tab.scroll_x = tab.scroll_x.min(max_x);
+        if !tab.search_query.is_empty() {
+            tab.recompute_search(false);
+        }
     }
 
     fn max_scroll_y(&mut self) -> usize {
+        let w = self.viewport_width;
         let h = self.viewport_height;
-        self.layout().max_scroll_y(h)
+        self.tabs.active_mut().ensure_layout(w).max_scroll_y(h)
     }
 
     fn max_scroll_x(&mut self) -> usize {
         let w = self.viewport_width;
-        self.layout().max_scroll_x(w)
+        self.tabs.active_mut().ensure_layout(w).max_scroll_x(w)
     }
 
     fn half_page(&self) -> usize {
@@ -314,94 +357,90 @@ impl AppState {
         self.viewport_height.saturating_sub(1).max(1) as usize
     }
 
-    fn set_document(&mut self, document: Document) {
-        self.document = document;
-        self.doc_version = self.doc_version.wrapping_add(1);
-        self.scroll_y = 0;
-        self.scroll_x = 0;
-        self.focused_link = None;
-        let _ = self.layout();
-    }
-
-    fn save_current_history_view(&mut self) {
-        self.history.save_current_view(
-            Some(&self.document.title),
-            self.scroll_y,
-            self.scroll_x,
-            self.focused_link,
-        );
-    }
-
-    /// Navigates to a resolved URL, handling `about:start`, same-document `#fragment`
-    /// jumps (zero refetch), or spawning a background fetch.
-    fn navigate_to_url(&mut self, target: Url, record_history: bool, restore: Option<PendingRestore>) -> Option<Command> {
+    fn navigate_tab_to_url(
+        &mut self,
+        tab_id: u64,
+        target: Url,
+        record_history: bool,
+        restore: Option<PendingRestore>,
+    ) -> Option<Command> {
         self.mode = Mode::Normal;
         self.link_hints.hints.clear();
         self.link_hints.typed.clear();
 
+        let vw = self.viewport_width;
+        let vh = self.viewport_height;
+        let tab = self.tabs.find_by_id_mut(tab_id)?;
+
         if record_history {
-            self.save_current_history_view();
+            tab.save_current_history_view();
         }
 
         // Same-document `#fragment` jump without re-fetching.
-        if let Some(ref current) = self.current_url
+        if let Some(ref current) = tab.current_url
             && is_same_document_url(current, &target)
-            && !self.loading
+            && !tab.loading
         {
             if record_history {
-                self.history.push(target.clone(), &self.document.title);
+                let title = tab.title().to_string();
+                tab.history.push(target.clone(), title);
             }
-            self.address = target.to_string();
-            self.current_url = Some(target.clone());
-            self.focused_link = restore.as_ref().and_then(|r| r.focused_link);
+            tab.address = target.to_string();
+            tab.current_url = Some(target.clone());
+            tab.focused_link = restore.as_ref().and_then(|r| r.focused_link);
 
-            if let Some(ref restore_state) = restore {
-                let max_y = self.max_scroll_y();
-                let max_x = self.max_scroll_x();
-                self.scroll_y = restore_state.scroll_y.min(max_y);
-                self.scroll_x = restore_state.scroll_x.min(max_x);
-                self.status_message = "Restored view".to_string();
+            let msg = if let Some(ref restore_state) = restore {
+                let layout = tab.ensure_layout(vw);
+                let max_y = layout.max_scroll_y(vh);
+                let max_x = layout.max_scroll_x(vw);
+                tab.scroll_y = restore_state.scroll_y.min(max_y);
+                tab.scroll_x = restore_state.scroll_x.min(max_x);
+                "Restored view".to_string()
             } else if let Some(fragment) = target.fragment() {
-                self.jump_to_fragment(fragment);
+                jump_tab_to_fragment(tab, fragment, vw, vh)
             } else {
-                self.scroll_y = 0;
-                self.scroll_x = 0;
-                self.status_message = "Jumped to top".to_string();
-            }
+                tab.scroll_y = 0;
+                tab.scroll_x = 0;
+                "Jumped to top".to_string()
+            };
+            self.status_message = msg;
             return None;
         }
 
-        // Built-in `about:start` page (instant, no HTTP request).
+        // Built-in `about:start` page.
         if target.scheme() == "about" && target.path() == "start" {
-            // Cancel any stale in-flight request by bumping active_request_id.
-            self.active_request_id = self.active_request_id.wrapping_add(1);
-            self.loading = false;
+            tab.active_request_id = tab.active_request_id.wrapping_add(1);
+            tab.loading = false;
             let doc = Document::welcome();
             if record_history {
-                self.history.push(target.clone(), &doc.title);
+                tab.history.push(target.clone(), &doc.title);
             }
-            self.address = target.to_string();
-            self.current_url = Some(target.clone());
-            self.set_document(doc);
+            tab.address = target.to_string();
+            tab.current_url = Some(target.clone());
+            tab.reader_mode = false;
+            tab.set_full_document(doc, vw);
 
-            if let Some(restore_state) = restore {
-                let max_y = self.max_scroll_y();
-                let max_x = self.max_scroll_x();
-                self.scroll_y = restore_state.scroll_y.min(max_y);
-                self.scroll_x = restore_state.scroll_x.min(max_x);
-                self.focused_link = restore_state
+            let msg = if let Some(restore_state) = restore {
+                let layout = tab.ensure_layout(vw);
+                let max_y = layout.max_scroll_y(vh);
+                let max_x = layout.max_scroll_x(vw);
+                tab.scroll_y = restore_state.scroll_y.min(max_y);
+                tab.scroll_x = restore_state.scroll_x.min(max_x);
+                tab.focused_link = restore_state
                     .focused_link
-                    .filter(|&id| id < self.document.links.len());
+                    .filter(|&id| id < tab.active_document().links.len());
+                "Restored Start Page".to_string()
             } else if let Some(fragment) = target.fragment() {
-                self.jump_to_fragment(fragment);
+                jump_tab_to_fragment(tab, fragment, vw, vh)
             } else {
-                self.status_message = "Loaded Start Page".to_string();
-            }
+                "Loaded Start Page".to_string()
+            };
+            self.status_message = msg;
             return None;
         }
 
         if record_history {
-            self.history.push(target.clone(), target.as_str());
+            tab.history.push(target.clone(), target.as_str());
         }
 
         let pending = restore.or_else(|| {
@@ -412,53 +451,38 @@ impl AppState {
                 fragment: Some(f.to_string()),
             })
         });
-        self.pending_restore = pending;
+        tab.pending_restore = pending;
 
-        Some(self.start_fetch(target))
-    }
+        tab.active_request_id = tab.active_request_id.wrapping_add(1);
+        let request_id = tab.active_request_id;
+        tab.address = target.to_string();
+        tab.current_url = Some(target.clone());
+        tab.loading = true;
+        self.status_message = format!("Fetching {target}...");
 
-    fn jump_to_fragment(&mut self, fragment: &str) {
-        if fragment.is_empty() {
-            self.scroll_y = 0;
-            self.status_message = "Jumped to top".to_string();
-            return;
-        }
-        let max_y = self.max_scroll_y();
-        if let Some(row) = self.current_layout().row_for_anchor(fragment) {
-            self.scroll_y = row.min(max_y);
-            self.status_message = format!("Jumped to #{fragment}");
-        } else {
-            self.status_message = format!("Anchor #{fragment} not found");
-        }
-    }
-
-    fn start_fetch(&mut self, url: Url) -> Command {
-        self.active_request_id = self.active_request_id.wrapping_add(1);
-        let request_id = self.active_request_id;
-        self.address = url.to_string();
-        self.current_url = Some(url.clone());
-        self.loading = true;
-        self.spinner_frame = 0;
-        self.status_message = format!("Fetching {url}...");
-        Command::Fetch { request_id, url }
+        Some(Command::Fetch {
+            tab_id,
+            request_id,
+            url: target,
+        })
     }
 
     fn cycle_link(&mut self, forward: bool) {
-        let total = self.document.links.len();
+        let vw = self.viewport_width;
+        let vh = self.viewport_height;
+        let tab = self.tabs.active_mut();
+        let total = tab.active_document().links.len();
         if total == 0 {
-            self.focused_link = None;
+            tab.focused_link = None;
             self.status_message = "No links on this page".to_string();
             return;
         }
 
-        let next_id = match self.focused_link {
+        let next_id = match tab.focused_link {
             Some(cur) if forward => (cur + 1) % total,
             Some(cur) => (cur + total - 1) % total,
             None => {
-                // Pick the first (or last) visible link in the current viewport first.
-                let visible = self
-                    .current_layout()
-                    .visible_links(self.scroll_y, self.viewport_height);
+                let visible = tab.ensure_layout(vw).visible_links(tab.scroll_y, vh);
                 if forward {
                     visible.first().map(|l| l.link_id).unwrap_or(0)
                 } else {
@@ -467,52 +491,131 @@ impl AppState {
             }
         };
 
-        self.focused_link = Some(next_id);
-        self.ensure_link_visible(next_id);
+        tab.focused_link = Some(next_id);
+        ensure_tab_link_visible(tab, next_id, vw, vh);
     }
 
-    fn ensure_link_visible(&mut self, link_id: usize) {
-        let row = self
-            .current_layout()
+    fn follow_link_by_id(&mut self, link_id: usize, open_in_new_tab: bool) -> Option<Command> {
+        let href = self
+            .tabs
+            .active()
+            .active_document()
             .links
-            .iter()
-            .find(|ls| ls.link_id == link_id)
-            .map(|ls| ls.row);
-        let Some(row) = row else {
-            return;
-        };
+            .get(link_id)?
+            .href
+            .clone();
 
-        let vh = self.viewport_height as usize;
-        let max_y = self.max_scroll_y();
-        if row < self.scroll_y {
-            self.scroll_y = row.min(max_y);
-        } else if row >= self.scroll_y.saturating_add(vh) {
-            self.scroll_y = row.saturating_add(1).saturating_sub(vh).min(max_y);
+        if open_in_new_tab {
+            let new_tab_id = self.tabs.open_new_tab(self.viewport_width, true);
+            self.focus = FocusTarget::Document;
+            self.navigate_tab_to_url(new_tab_id, href, true, None)
+        } else {
+            let tab_id = self.tabs.active().id;
+            self.navigate_tab_to_url(tab_id, href, true, None)
         }
     }
 
-    fn follow_link_by_id(&mut self, link_id: usize) -> Option<Command> {
-        let href = self.document.links.get(link_id)?.href.clone();
-        self.navigate_to_url(href, true, None)
+    fn step_search_match(&mut self, forward: bool) {
+        let vh = self.viewport_height;
+        let vw = self.viewport_width;
+        let tab = self.tabs.active_mut();
+        if tab.search_matches.is_empty() {
+            self.status_message = if tab.search_query.is_empty() {
+                "No active search (press / to search)".to_string()
+            } else {
+                format!("No matches for '{}'", tab.search_query)
+            };
+            return;
+        }
+
+        let total = tab.search_matches.len();
+        let next_idx = match tab.active_search_match {
+            Some(cur) if forward => (cur + 1) % total,
+            Some(cur) => (cur + total - 1) % total,
+            None => 0,
+        };
+        tab.active_search_match = Some(next_idx);
+        let row = tab.search_matches[next_idx].row;
+        let max_y = tab.ensure_layout(vw).max_scroll_y(vh);
+        tab.scroll_y = row.min(max_y);
+        self.status_message = format!("Match {}/{total} for '{}'", next_idx + 1, tab.search_query);
     }
 }
 
-pub fn compute_viewport_inner(terminal_width: u16, terminal_height: u16) -> (u16, u16) {
-    let inner_w = terminal_width.saturating_sub(2).max(1);
-    let inner_h = terminal_height.saturating_sub(6).max(1);
+fn jump_tab_to_fragment(
+    tab: &mut crate::tabs::Tab,
+    fragment: &str,
+    vw: u16,
+    vh: u16,
+) -> String {
+    if fragment.is_empty() {
+        tab.scroll_y = 0;
+        return "Jumped to top".to_string();
+    }
+    let layout = tab.ensure_layout(vw);
+    let max_y = layout.max_scroll_y(vh);
+    if let Some(row) = layout.row_for_anchor(fragment) {
+        tab.scroll_y = row.min(max_y);
+        format!("Jumped to #{fragment}")
+    } else {
+        format!("Anchor #{fragment} not found")
+    }
+}
+
+fn ensure_tab_link_visible(
+    tab: &mut crate::tabs::Tab,
+    link_id: usize,
+    vw: u16,
+    vh: u16,
+) {
+    let layout = tab.ensure_layout(vw);
+    let row = layout
+        .links
+        .iter()
+        .find(|ls| ls.link_id == link_id)
+        .map(|ls| ls.row);
+    let Some(row) = row else {
+        return;
+    };
+
+    let vh_usize = vh as usize;
+    let max_y = layout.max_scroll_y(vh);
+    if row < tab.scroll_y {
+        tab.scroll_y = row.min(max_y);
+    } else if row >= tab.scroll_y.saturating_add(vh_usize) {
+        tab.scroll_y = row.saturating_add(1).saturating_sub(vh_usize).min(max_y);
+    }
+}
+
+pub fn compute_viewport_inner(
+    terminal_width: u16,
+    terminal_height: u16,
+    outline_visible: bool,
+) -> (u16, u16) {
+    // Vertical layout: 1 (TabBar) + 3 (AddressBar) + remaining (body with 2 border rows) + 1 (StatusBar)
+    let doc_outer_w = if outline_visible {
+        terminal_width.saturating_sub(OUTLINE_PANE_WIDTH)
+    } else {
+        terminal_width
+    };
+    let inner_w = doc_outer_w.saturating_sub(2).max(1);
+    let inner_h = terminal_height.saturating_sub(7).max(1);
     (inner_w, inner_h)
 }
 
 pub fn map_key(state: &AppState, key: KeyEvent) -> Message {
-    // Ctrl+c always exits cleanly regardless of mode.
     if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
         return Message::Quit;
     }
 
     match state.mode {
         Mode::AddressInput => map_address_key(key),
-        Mode::LinkHints => map_hint_key(key),
-        Mode::Normal => map_normal_key(state, key),
+        Mode::LinkHints { .. } => map_hint_key(key),
+        Mode::SearchInput => map_search_key(key),
+        Mode::Normal => match state.focus {
+            FocusTarget::Outline => map_outline_key(state, key),
+            FocusTarget::Document => map_document_key(state, key),
+        },
     }
 }
 
@@ -553,12 +656,62 @@ fn map_hint_key(key: KeyEvent) -> Message {
     }
 }
 
-fn map_normal_key(state: &AppState, key: KeyEvent) -> Message {
+fn map_search_key(key: KeyEvent) -> Message {
+    match key.code {
+        KeyCode::Esc => Message::SearchCancel,
+        KeyCode::Enter => Message::SearchCommit,
+        KeyCode::Backspace => Message::SearchBackspace,
+        KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
+            Message::SearchChar(c)
+        }
+        _ => Message::Noop,
+    }
+}
+
+fn map_outline_key(state: &AppState, key: KeyEvent) -> Message {
+    if key.modifiers.contains(KeyModifiers::CONTROL) {
+        return match key.code {
+            KeyCode::Char('o') => Message::TogglePaneFocus,
+            KeyCode::Char('l') => Message::OpenAddressBar,
+            KeyCode::Char('w') => Message::CloseTab,
+            _ => Message::Noop,
+        };
+    }
+
+    if state.pending_key == Some('g') {
+        return match key.code {
+            KeyCode::Char('g') => Message::OutlineTop,
+            KeyCode::Char('t') => Message::NextTab,
+            KeyCode::Char('T') => Message::PrevTab,
+            _ => Message::Noop,
+        };
+    }
+
+    match key.code {
+        KeyCode::Char('q') => Message::Quit,
+        KeyCode::Char('j') | KeyCode::Down => Message::OutlineDown,
+        KeyCode::Char('k') | KeyCode::Up => Message::OutlineUp,
+        KeyCode::Char('g') => Message::PrefixKey('g'),
+        KeyCode::Home => Message::OutlineTop,
+        KeyCode::Char('G') | KeyCode::End => Message::OutlineBottom,
+        KeyCode::Enter => Message::OutlineJump { return_focus: true },
+        KeyCode::Char(' ') => Message::OutlineJump { return_focus: false },
+        KeyCode::Char('b') => Message::ToggleOutline,
+        KeyCode::Esc | KeyCode::Tab | KeyCode::Right | KeyCode::Char('l') => {
+            Message::TogglePaneFocus
+        }
+        _ => Message::Noop,
+    }
+}
+
+fn map_document_key(state: &AppState, key: KeyEvent) -> Message {
     if key.modifiers.contains(KeyModifiers::CONTROL) {
         return match key.code {
             KeyCode::Char('d') => Message::ScrollDown(state.half_page()),
             KeyCode::Char('u') => Message::ScrollUp(state.half_page()),
             KeyCode::Char('l') => Message::OpenAddressBar,
+            KeyCode::Char('o') => Message::TogglePaneFocus,
+            KeyCode::Char('w') => Message::CloseTab,
             _ => Message::Noop,
         };
     }
@@ -567,6 +720,9 @@ fn map_normal_key(state: &AppState, key: KeyEvent) -> Message {
         return match key.code {
             KeyCode::Left => Message::HistoryBack,
             KeyCode::Right => Message::HistoryForward,
+            KeyCode::Char(c) if ('1'..='9').contains(&c) => {
+                Message::SelectTab((c as u8 - b'1') as usize)
+            }
             _ => Message::Noop,
         };
     }
@@ -574,6 +730,10 @@ fn map_normal_key(state: &AppState, key: KeyEvent) -> Message {
     if state.pending_key == Some('g') {
         return match key.code {
             KeyCode::Char('g') => Message::ScrollTop,
+            KeyCode::Char('t') => Message::NextTab,
+            KeyCode::Char('T') => Message::PrevTab,
+            KeyCode::Char('f') => Message::OpenFocusedLinkInNewTab,
+            KeyCode::Char('o') => Message::FocusOutline,
             KeyCode::Char('x') => Message::OpenExternalTarget,
             _ => Message::Noop,
         };
@@ -595,9 +755,24 @@ fn map_normal_key(state: &AppState, key: KeyEvent) -> Message {
         KeyCode::Tab => Message::FocusNextLink,
         KeyCode::BackTab => Message::FocusPrevLink,
         KeyCode::Enter => Message::FollowFocusedLink,
-        KeyCode::Esc => Message::ClearFocus,
-        KeyCode::Char('f') => Message::EnterLinkHints,
+        KeyCode::Esc => Message::ClearFocusOrSearch,
+        KeyCode::Char('f') => Message::EnterLinkHints {
+            open_in_new_tab: false,
+        },
+        KeyCode::Char('F') => Message::EnterLinkHints {
+            open_in_new_tab: true,
+        },
         KeyCode::Char('o') => Message::OpenAddressBar,
+        KeyCode::Char('t') => Message::NewTab,
+        KeyCode::Char('x') => Message::CloseTab,
+        KeyCode::Char('u') => Message::ReopenClosedTab,
+        KeyCode::Char(']') => Message::NextTab,
+        KeyCode::Char('[') => Message::PrevTab,
+        KeyCode::Char('b') => Message::ToggleOutline,
+        KeyCode::Char('/') => Message::StartSearch,
+        KeyCode::Char('n') => Message::SearchNext,
+        KeyCode::Char('N') => Message::SearchPrev,
+        KeyCode::Char('R') => Message::ToggleReaderMode,
         KeyCode::Char('H') => Message::HistoryBack,
         KeyCode::Char('L') => Message::HistoryForward,
         KeyCode::Char('y') => Message::CopyCurrentUrl,
@@ -620,32 +795,37 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
         }
         Message::ScrollDown(lines) => {
             let max_y = state.max_scroll_y();
-            state.scroll_y = state.scroll_y.saturating_add(lines).min(max_y);
+            let tab = state.tabs.active_mut();
+            tab.scroll_y = tab.scroll_y.saturating_add(lines).min(max_y);
             None
         }
         Message::ScrollUp(lines) => {
-            state.scroll_y = state.scroll_y.saturating_sub(lines);
+            let tab = state.tabs.active_mut();
+            tab.scroll_y = tab.scroll_y.saturating_sub(lines);
             None
         }
         Message::ScrollTop => {
-            state.scroll_y = 0;
+            state.tabs.active_mut().scroll_y = 0;
             None
         }
         Message::ScrollBottom => {
-            state.scroll_y = state.max_scroll_y();
+            let max_y = state.max_scroll_y();
+            state.tabs.active_mut().scroll_y = max_y;
             None
         }
         Message::ScrollLeft(cols) => {
-            state.scroll_x = state.scroll_x.saturating_sub(cols);
+            let tab = state.tabs.active_mut();
+            tab.scroll_x = tab.scroll_x.saturating_sub(cols);
             None
         }
         Message::ScrollRight(cols) => {
             let max_x = state.max_scroll_x();
-            state.scroll_x = state.scroll_x.saturating_add(cols).min(max_x);
+            let tab = state.tabs.active_mut();
+            tab.scroll_x = tab.scroll_x.saturating_add(cols).min(max_x);
             None
         }
         Message::ScrollHorizontalReset => {
-            state.scroll_x = 0;
+            state.tabs.active_mut().scroll_x = 0;
             None
         }
         Message::FocusNextLink => {
@@ -657,43 +837,63 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
             None
         }
         Message::FollowFocusedLink => {
-            if let Some(link_id) = state.focused_link {
-                state.follow_link_by_id(link_id)
+            if let Some(link_id) = state.tabs.active().focused_link {
+                state.follow_link_by_id(link_id, false)
             } else {
                 state.status_message = "No link focused (press Tab or f)".to_string();
                 None
             }
         }
-        Message::ClearFocus => {
-            state.focused_link = None;
-            state.status_message = "Ready".to_string();
+        Message::OpenFocusedLinkInNewTab => {
+            if let Some(link_id) = state.tabs.active().focused_link {
+                state.follow_link_by_id(link_id, true)
+            } else {
+                state.status_message = "No link focused (press Tab or F)".to_string();
+                None
+            }
+        }
+        Message::ClearFocusOrSearch => {
+            let tab = state.tabs.active_mut();
+            if tab.focused_link.is_some() {
+                tab.focused_link = None;
+                state.status_message = "Cleared link focus".to_string();
+            } else if !tab.search_query.is_empty() {
+                tab.clear_search();
+                state.status_message = "Cleared search".to_string();
+            } else {
+                state.status_message = "Ready".to_string();
+            }
             None
         }
-        Message::EnterLinkHints => {
-            let hints = generate_visible_hints(
-                state.current_layout(),
-                state.scroll_y,
-                state.viewport_height,
-            );
+        Message::EnterLinkHints { open_in_new_tab } => {
+            let vh = state.viewport_height;
+            let tab = state.tabs.active();
+            let hints = generate_visible_hints(tab.current_layout(), tab.scroll_y, vh);
             if hints.is_empty() {
                 state.status_message = "No visible links to hint".to_string();
                 None
             } else {
                 state.link_hints.hints = hints;
                 state.link_hints.typed.clear();
-                state.mode = Mode::LinkHints;
+                state.mode = Mode::LinkHints { open_in_new_tab };
                 None
             }
         }
         Message::HintChar(c) => {
+            let open_in_new_tab = matches!(
+                state.mode,
+                Mode::LinkHints {
+                    open_in_new_tab: true
+                }
+            );
             state.link_hints.typed.push(c);
             match match_hints(&state.link_hints.hints, &state.link_hints.typed) {
                 HintMatch::Exact(link_id) => {
                     state.mode = Mode::Normal;
                     state.link_hints.hints.clear();
                     state.link_hints.typed.clear();
-                    state.focused_link = Some(link_id);
-                    state.follow_link_by_id(link_id)
+                    state.tabs.active_mut().focused_link = Some(link_id);
+                    state.follow_link_by_id(link_id, open_in_new_tab)
                 }
                 HintMatch::Partial(_) => None,
                 HintMatch::None => {
@@ -717,10 +917,10 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
             None
         }
         Message::OpenAddressBar => {
-            let initial = if state.address == "about:start" {
+            let initial = if state.tabs.active().address == "about:start" {
                 ""
             } else {
-                state.address.as_str()
+                state.tabs.active().address.as_str()
             };
             state.address_input.open_with(initial);
             state.mode = Mode::AddressInput;
@@ -771,42 +971,284 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
             }
             update(state, Message::Navigate(raw))
         }
+        // ==================== Tabs ====================
+        Message::NewTab => {
+            let _ = state.tabs.open_new_tab(state.viewport_width, true);
+            state.focus = FocusTarget::Document;
+            state.status_message = format!("Opened tab {}", state.tabs.len());
+            None
+        }
+        Message::CloseTab => {
+            let (closed_id, closed_tab) = state.tabs.close_active(state.viewport_width);
+            state.focus = FocusTarget::Document;
+            state.status_message = if closed_tab {
+                format!("Closed tab ({} open, press u to reopen)", state.tabs.len())
+            } else {
+                "Reset tab to Start Page".to_string()
+            };
+            Some(Command::AbortTabFetch { tab_id: closed_id })
+        }
+        Message::ReopenClosedTab => {
+            let Some(closed) = state.tabs.pop_closed() else {
+                state.status_message = "No closed tabs to reopen".to_string();
+                return None;
+            };
+            let new_id = state.tabs.open_new_tab(state.viewport_width, true);
+            state.focus = FocusTarget::Document;
+            if let Some(tab) = state.tabs.find_by_id_mut(new_id) {
+                tab.reader_mode = closed.reader_mode;
+            }
+            if let Some(url) = closed.url {
+                let restore = PendingRestore {
+                    scroll_y: closed.scroll_y,
+                    scroll_x: closed.scroll_x,
+                    focused_link: None,
+                    fragment: None,
+                };
+                state.navigate_tab_to_url(new_id, url, true, Some(restore))
+            } else {
+                state.status_message = format!("Reopened '{}'", closed.title);
+                None
+            }
+        }
+        Message::NextTab => {
+            if state.tabs.switch_next(state.viewport_width) {
+                state.focus = FocusTarget::Document;
+                state.status_message = format!(
+                    "Tab {}/{}: {}",
+                    state.tabs.active_index() + 1,
+                    state.tabs.len(),
+                    state.tabs.active().title()
+                );
+            }
+            None
+        }
+        Message::PrevTab => {
+            if state.tabs.switch_prev(state.viewport_width) {
+                state.focus = FocusTarget::Document;
+                state.status_message = format!(
+                    "Tab {}/{}: {}",
+                    state.tabs.active_index() + 1,
+                    state.tabs.len(),
+                    state.tabs.active().title()
+                );
+            }
+            None
+        }
+        Message::SelectTab(index) => {
+            if state.tabs.switch_to(index, state.viewport_width) {
+                state.focus = FocusTarget::Document;
+                state.status_message = format!(
+                    "Tab {}/{}: {}",
+                    state.tabs.active_index() + 1,
+                    state.tabs.len(),
+                    state.tabs.active().title()
+                );
+            }
+            None
+        }
+        // ==================== Outline Pane ====================
+        Message::ToggleOutline => {
+            if state.terminal_width < MIN_WIDTH_FOR_OUTLINE {
+                state.status_message =
+                    format!("Terminal too narrow for Outline Pane (min {MIN_WIDTH_FOR_OUTLINE} cols)");
+                return None;
+            }
+            state.outline_open = !state.outline_open;
+            if state.outline_open {
+                let has_headings = !state.tabs.active().current_layout().headings.is_empty();
+                state.focus = if has_headings {
+                    FocusTarget::Outline
+                } else {
+                    FocusTarget::Document
+                };
+                state.status_message = "Outline Pane opened".to_string();
+            } else {
+                state.focus = FocusTarget::Document;
+                state.status_message = "Outline Pane closed".to_string();
+            }
+            state.refresh_viewport_dimensions();
+            None
+        }
+        Message::TogglePaneFocus => {
+            if !state.outline_visible() {
+                state.status_message = "Outline Pane is hidden (press b to open)".to_string();
+                return None;
+            }
+            state.focus = match state.focus {
+                FocusTarget::Document => FocusTarget::Outline,
+                FocusTarget::Outline => FocusTarget::Document,
+            };
+            None
+        }
+        Message::FocusOutline => {
+            if !state.outline_open {
+                if state.terminal_width < MIN_WIDTH_FOR_OUTLINE {
+                    state.status_message = "Terminal too narrow for Outline Pane".to_string();
+                    return None;
+                }
+                state.outline_open = true;
+                state.refresh_viewport_dimensions();
+            }
+            state.focus = FocusTarget::Outline;
+            None
+        }
+        Message::OutlineDown => {
+            let count = state.tabs.active().current_layout().headings.len();
+            if count > 0 {
+                let tab = state.tabs.active_mut();
+                tab.outline_selected = (tab.outline_selected + 1).min(count - 1);
+            }
+            None
+        }
+        Message::OutlineUp => {
+            let tab = state.tabs.active_mut();
+            tab.outline_selected = tab.outline_selected.saturating_sub(1);
+            None
+        }
+        Message::OutlineTop => {
+            state.tabs.active_mut().outline_selected = 0;
+            None
+        }
+        Message::OutlineBottom => {
+            let count = state.tabs.active().current_layout().headings.len();
+            if count > 0 {
+                state.tabs.active_mut().outline_selected = count - 1;
+            }
+            None
+        }
+        Message::OutlineJump { return_focus } => {
+            let vh = state.viewport_height;
+            let vw = state.viewport_width;
+            let tab = state.tabs.active_mut();
+            let layout = tab.ensure_layout(vw);
+            let max_y = layout.max_scroll_y(vh);
+            if let Some(heading) = layout.headings.get(tab.outline_selected).cloned() {
+                tab.scroll_y = heading.row.min(max_y);
+                state.status_message = format!("Jumped to H{}: {}", heading.level, heading.text);
+                if return_focus {
+                    state.focus = FocusTarget::Document;
+                }
+            }
+            None
+        }
+        // ==================== In-Page Search ====================
+        Message::StartSearch => {
+            state.focus = FocusTarget::Document;
+            state.mode = Mode::SearchInput;
+            state.tabs.active_mut().clear_search();
+            None
+        }
+        Message::SearchChar(c) => {
+            let vw = state.viewport_width;
+            let vh = state.viewport_height;
+            let tab = state.tabs.active_mut();
+            tab.search_query.push(c);
+            let _ = tab.ensure_layout(vw);
+            tab.recompute_search(true);
+            let max_y = tab.current_layout().max_scroll_y(vh);
+            tab.scroll_y = tab.scroll_y.min(max_y);
+            None
+        }
+        Message::SearchBackspace => {
+            let vw = state.viewport_width;
+            let vh = state.viewport_height;
+            let tab = state.tabs.active_mut();
+            tab.search_query.pop();
+            let _ = tab.ensure_layout(vw);
+            tab.recompute_search(true);
+            let max_y = tab.current_layout().max_scroll_y(vh);
+            tab.scroll_y = tab.scroll_y.min(max_y);
+            None
+        }
+        Message::SearchCommit => {
+            state.mode = Mode::Normal;
+            let tab = state.tabs.active();
+            if tab.search_query.trim().is_empty() {
+                state.status_message = "Search cleared".to_string();
+            } else if tab.search_matches.is_empty() {
+                state.status_message = format!("No matches for '{}'", tab.search_query);
+            } else {
+                let idx = tab.active_search_match.unwrap_or(0) + 1;
+                state.status_message = format!(
+                    "Found {} matches for '{}' (at {idx}/{}; n/N next/prev)",
+                    tab.search_matches.len(),
+                    tab.search_query,
+                    tab.search_matches.len()
+                );
+            }
+            None
+        }
+        Message::SearchCancel => {
+            state.mode = Mode::Normal;
+            state.tabs.active_mut().clear_search();
+            state.status_message = "Search cancelled".to_string();
+            None
+        }
+        Message::SearchNext => {
+            state.step_search_match(true);
+            None
+        }
+        Message::SearchPrev => {
+            state.step_search_match(false);
+            None
+        }
+        // ==================== Reader Mode ====================
+        Message::ToggleReaderMode => {
+            let vw = state.viewport_width;
+            let vh = state.viewport_height;
+            match state.tabs.active_mut().toggle_reader_mode(vw, vh) {
+                Ok(true) => {
+                    state.status_message = "Reader Mode ON (press R to return to full DOM)".to_string();
+                }
+                Ok(false) => {
+                    state.status_message = "Reader Mode OFF (full DOM restored)".to_string();
+                }
+                Err(msg) => {
+                    state.status_message = msg.to_string();
+                }
+            }
+            None
+        }
+        // ==================== History & External ====================
         Message::HistoryBack => {
-            if !state.history.can_go_back() {
+            let tab_id = state.tabs.active().id;
+            if !state.tabs.active().history.can_go_back() {
                 state.status_message = "At start of history".to_string();
                 return None;
             }
-            state.save_current_history_view();
-            let entry = state.history.go_back().cloned()?;
+            state.tabs.active_mut().save_current_history_view();
+            let entry = state.tabs.active_mut().history.go_back().cloned()?;
             let restore = PendingRestore {
                 scroll_y: entry.scroll_y,
                 scroll_x: entry.scroll_x,
                 focused_link: entry.focused_link,
                 fragment: None,
             };
-            state.navigate_to_url(entry.url, false, Some(restore))
+            state.navigate_tab_to_url(tab_id, entry.url, false, Some(restore))
         }
         Message::HistoryForward => {
-            if !state.history.can_go_forward() {
+            let tab_id = state.tabs.active().id;
+            if !state.tabs.active().history.can_go_forward() {
                 state.status_message = "At end of history".to_string();
                 return None;
             }
-            state.save_current_history_view();
-            let entry = state.history.go_forward().cloned()?;
+            state.tabs.active_mut().save_current_history_view();
+            let entry = state.tabs.active_mut().history.go_forward().cloned()?;
             let restore = PendingRestore {
                 scroll_y: entry.scroll_y,
                 scroll_x: entry.scroll_x,
                 focused_link: entry.focused_link,
                 fragment: None,
             };
-            state.navigate_to_url(entry.url, false, Some(restore))
+            state.navigate_tab_to_url(tab_id, entry.url, false, Some(restore))
         }
         Message::CopyCurrentUrl => Some(Command::CopyToClipboard {
-            text: state.address.clone(),
+            text: state.tabs.active().address.clone(),
             label: "Page URL".to_string(),
         }),
         Message::CopyFocusedLinkUrl => {
-            if let Some(href) = state.focused_link_href() {
+            if let Some(href) = state.tabs.active().focused_link_href() {
                 Some(Command::CopyToClipboard {
                     text: href.to_string(),
                     label: "Link URL".to_string(),
@@ -818,9 +1260,11 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
         }
         Message::OpenExternalTarget => {
             let target = state
+                .tabs
+                .active()
                 .focused_link_href()
                 .map(str::to_string)
-                .unwrap_or_else(|| state.address.clone());
+                .unwrap_or_else(|| state.tabs.active().address.clone());
             if target.starts_with("about:") {
                 state.status_message = "Cannot open internal about: page externally".to_string();
                 None
@@ -829,92 +1273,123 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
             }
         }
         Message::Reload => {
-            if let Some(url) = state.current_url.clone() {
-                if url.scheme() == "about" {
-                    state.status_message = "Start Page reloaded".to_string();
-                    None
-                } else {
-                    state.pending_restore = Some(PendingRestore {
-                        scroll_y: state.scroll_y,
-                        scroll_x: state.scroll_x,
-                        focused_link: state.focused_link,
-                        fragment: None,
-                    });
-                    Some(state.start_fetch(url))
-                }
-            } else {
+            let tab_id = state.tabs.active().id;
+            let Some(url) = state.tabs.active().current_url.clone() else {
                 state.status_message = "Nothing to reload".to_string();
-                None
+                return None;
+            };
+            if url.scheme() == "about" {
+                state.status_message = "Start Page reloaded".to_string();
+                return None;
             }
+            let tab = state.tabs.active_mut();
+            tab.pending_restore = Some(PendingRestore {
+                scroll_y: tab.scroll_y,
+                scroll_x: tab.scroll_x,
+                focused_link: tab.focused_link,
+                fragment: None,
+            });
+            tab.active_request_id = tab.active_request_id.wrapping_add(1);
+            let request_id = tab.active_request_id;
+            tab.loading = true;
+            state.status_message = format!("Reloading {url}...");
+            Some(Command::Fetch {
+                tab_id,
+                request_id,
+                url,
+            })
         }
         Message::Navigate(raw) => {
+            let tab_id = state.tabs.active().id;
             let trimmed = raw.trim();
             if trimmed.to_ascii_lowercase().starts_with("about:start")
                 && let Ok(start) = Url::parse(trimmed)
             {
-                return state.navigate_to_url(start, true, None);
+                return state.navigate_tab_to_url(tab_id, start, true, None);
             }
             match resolve_address_input(&raw, &state.search_engine_template) {
-                Ok(url) => state.navigate_to_url(url, true, None),
+                Ok(url) => state.navigate_tab_to_url(tab_id, url, true, None),
                 Err(err) => {
-                    state.address = raw.clone();
-                    state.loading = false;
+                    let vw = state.viewport_width;
+                    let tab = state.tabs.active_mut();
+                    tab.address = raw.clone();
+                    tab.loading = false;
+                    tab.set_full_document(Document::error_page(&raw, &err.to_string()), vw);
                     state.status_message = err.to_string();
-                    state.set_document(Document::error_page(&raw, &err.to_string()));
                     None
                 }
             }
         }
         Message::PageLoaded {
+            tab_id,
             request_id,
             document,
         } => {
-            if request_id != state.active_request_id {
+            let vw = state.viewport_width;
+            let vh = state.viewport_height;
+            let is_active = state.tabs.active().id == tab_id;
+            let Some(tab) = state.tabs.find_by_id_mut(tab_id) else {
+                return None;
+            };
+            if request_id != tab.active_request_id {
                 return None;
             }
+
             let final_url = document.url.clone();
             if let Some(ref url) = final_url {
-                state.address = url.to_string();
-                state.current_url = Some(url.clone());
+                tab.address = url.to_string();
+                tab.current_url = Some(url.clone());
             }
             let title = document.title.clone();
-            let headings = document.headings.len();
-            let blocks = document.blocks.len();
-            state.history.update_current_metadata(final_url.as_ref(), &title);
-            state.set_document(*document);
+            tab.history
+                .update_current_metadata(final_url.as_ref(), &title);
+            tab.set_full_document(*document, vw);
 
-            let rows = state.current_layout().line_count();
-            state.status_message =
-                format!("Loaded ({blocks} blocks, {rows} lines, {headings} headings)");
+            let blocks = tab.active_document().blocks.len();
+            let headings = tab.active_document().headings.len();
+            let rows = tab.current_layout().line_count();
+            let mut status = format!("Loaded ({blocks} blocks, {rows} lines, {headings} headings)");
 
-            if let Some(restore) = state.pending_restore.take() {
+            if let Some(restore) = tab.pending_restore.take() {
                 if let Some(ref frag) = restore.fragment {
-                    state.jump_to_fragment(frag);
+                    status = jump_tab_to_fragment(tab, frag, vw, vh);
                 } else {
-                    let max_y = state.max_scroll_y();
-                    let max_x = state.max_scroll_x();
-                    state.scroll_y = restore.scroll_y.min(max_y);
-                    state.scroll_x = restore.scroll_x.min(max_x);
-                    state.focused_link = restore
+                    let layout = tab.ensure_layout(vw);
+                    let max_y = layout.max_scroll_y(vh);
+                    let max_x = layout.max_scroll_x(vw);
+                    tab.scroll_y = restore.scroll_y.min(max_y);
+                    tab.scroll_x = restore.scroll_x.min(max_x);
+                    tab.focused_link = restore
                         .focused_link
-                        .filter(|&id| id < state.document.links.len());
+                        .filter(|&id| id < tab.active_document().links.len());
                 }
             }
-            state.loading = false;
+            tab.loading = false;
+            if is_active {
+                state.status_message = status;
+            }
             None
         }
         Message::LoadFailed {
+            tab_id,
             request_id,
             target,
             error,
         } => {
-            if request_id != state.active_request_id {
+            let vw = state.viewport_width;
+            let is_active = state.tabs.active().id == tab_id;
+            let Some(tab) = state.tabs.find_by_id_mut(tab_id) else {
+                return None;
+            };
+            if request_id != tab.active_request_id {
                 return None;
             }
-            state.loading = false;
-            state.pending_restore = None;
-            state.status_message = format!("Error: {error}");
-            state.set_document(Document::error_page(&target, &error));
+            tab.loading = false;
+            tab.pending_restore = None;
+            tab.set_full_document(Document::error_page(&target, &error), vw);
+            if is_active {
+                state.status_message = format!("Error: {error}");
+            }
             None
         }
         Message::StatusNote(note) => {
@@ -926,17 +1401,17 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
             None
         }
         Message::Resize(w, h) => {
-            let (inner_w, inner_h) = compute_viewport_inner(w, h);
-            state.viewport_width = inner_w;
-            state.viewport_height = inner_h;
-            let max_y = state.max_scroll_y();
-            let max_x = state.max_scroll_x();
-            state.scroll_y = state.scroll_y.min(max_y);
-            state.scroll_x = state.scroll_x.min(max_x);
-            if state.mode == Mode::LinkHints {
+            state.terminal_width = w;
+            state.terminal_height = h;
+            if !state.outline_visible() && state.focus == FocusTarget::Outline {
+                state.focus = FocusTarget::Document;
+            }
+            state.refresh_viewport_dimensions();
+            if matches!(state.mode, Mode::LinkHints { .. }) {
+                let tab = state.tabs.active();
                 state.link_hints.hints = generate_visible_hints(
-                    state.current_layout(),
-                    state.scroll_y,
+                    tab.current_layout(),
+                    tab.scroll_y,
                     state.viewport_height,
                 );
                 state.link_hints.typed.clear();
@@ -944,7 +1419,7 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
             None
         }
         Message::Tick => {
-            if state.loading {
+            if state.tabs.any_loading() {
                 state.spinner_frame = state.spinner_frame.wrapping_add(1);
             }
             None
@@ -954,76 +1429,119 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
 }
 
 pub fn view(frame: &mut Frame, state: &AppState) {
-    let chunks = Layout::default()
+    let rows = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
+            Constraint::Length(1),
             Constraint::Length(3),
             Constraint::Min(1),
             Constraint::Length(1),
         ])
         .split(frame.area());
 
-    let layout = state.current_layout();
+    let tab_items = state.tabs.tab_items();
+    frame.render_widget(
+        TabBar::new(&tab_items, state.tabs.active_index())
+            .spinner_frame(state.spinner_frame)
+            .outline_open(state.outline_visible()),
+        rows[0],
+    );
+
+    let tab = state.tabs.active();
+    let layout = tab.current_layout();
     let max_scroll_y = layout.max_scroll_y(state.viewport_height);
 
     let bar_text = if state.mode == Mode::AddressInput {
         state.address_input.buffer.as_str()
     } else {
-        state.address.as_str()
+        tab.address.as_str()
     };
 
     let address_bar = AddressBar::new(bar_text)
         .editing(state.mode == Mode::AddressInput, state.address_input.cursor)
-        .loading(state.loading)
+        .loading(tab.loading)
         .spinner_frame(state.spinner_frame)
-        .history(state.history.can_go_back(), state.history.can_go_forward());
+        .history(tab.history.can_go_back(), tab.history.can_go_forward());
 
-    if let Some((cx, cy)) = address_bar.cursor_position(chunks[0]) {
+    if let Some((cx, cy)) = address_bar.cursor_position(rows[1]) {
         frame.set_cursor_position((cx, cy));
     }
+    frame.render_widget(address_bar, rows[1]);
 
-    frame.render_widget(address_bar, chunks[0]);
+    // Body area: optionally split into [OutlinePane | DocumentView]
+    let doc_area = if state.outline_visible() {
+        let cols = Layout::default()
+            .direction(Direction::Horizontal)
+            .constraints([Constraint::Length(OUTLINE_PANE_WIDTH), Constraint::Min(10)])
+            .split(rows[2]);
 
-    let hints_slice = if state.mode == Mode::LinkHints {
+        frame.render_widget(
+            OutlinePane::new(&layout.headings, tab.outline_selected)
+                .focused(state.mode == Mode::Normal && state.focus == FocusTarget::Outline)
+                .current_scroll_y(tab.scroll_y),
+            cols[0],
+        );
+        cols[1]
+    } else {
+        rows[2]
+    };
+
+    let hints_slice = if matches!(state.mode, Mode::LinkHints { .. }) {
         state.link_hints.hints.as_slice()
     } else {
         &[]
     };
 
     frame.render_widget(
-        DocumentView::new(layout, &state.document.title)
-            .scroll(state.scroll_y, state.scroll_x)
-            .focused_link(state.focused_link)
-            .hints(hints_slice, &state.link_hints.typed),
-        chunks[1],
+        DocumentView::new(layout, tab.title())
+            .focused(state.mode == Mode::Normal && state.focus == FocusTarget::Document)
+            .reader_mode(tab.reader_mode)
+            .scroll(tab.scroll_y, tab.scroll_x)
+            .focused_link(tab.focused_link)
+            .hints(hints_slice, &state.link_hints.typed)
+            .search(&tab.search_matches, tab.active_search_match),
+        doc_area,
     );
 
-    let link_preview = if state.mode == Mode::Normal {
-        state.focused_link_href()
+    let link_preview = if state.mode == Mode::Normal && state.focus == FocusTarget::Document {
+        tab.focused_link_href()
     } else {
         None
     };
-    let hint_input = if state.mode == Mode::LinkHints {
-        Some(state.link_hints.typed.as_str())
+    let hint_input = match state.mode {
+        Mode::LinkHints { open_in_new_tab } => {
+            Some((state.link_hints.typed.as_str(), open_in_new_tab))
+        }
+        _ => None,
+    };
+    let search_input = if state.mode == Mode::SearchInput {
+        Some(tab.search_query.as_str())
     } else {
         None
     };
 
     frame.render_widget(
-        StatusBar::new(state.mode.label(), &state.status_message)
-            .mode_color(state.mode.color())
+        StatusBar::new(state.mode.label(state.focus), &state.status_message)
+            .mode_color(state.mode.color(state.focus))
             .link_preview(link_preview)
             .hint_input(hint_input)
-            .scroll(state.scroll_y, max_scroll_y, state.scroll_x)
-            .link_count(state.document.links.len())
-            .loading(state.loading, state.spinner_frame),
-        chunks[2],
+            .search_input(search_input)
+            .search_summary(
+                &tab.search_query,
+                tab.active_search_match,
+                tab.search_matches.len(),
+            )
+            .scroll(tab.scroll_y, max_scroll_y, tab.scroll_x)
+            .link_count(tab.active_document().links.len())
+            .reader_mode(tab.reader_mode)
+            .loading(tab.loading, state.spinner_frame),
+        rows[3],
     );
 }
 
 #[cfg(test)]
 mod tests {
-    use browser_core::{Anchor, Block, InlineSpan, Link};
+    use browser_core::{Anchor, Block, InlineSpan, Link, parse_html};
 
     use super::*;
 
@@ -1031,224 +1549,199 @@ mod tests {
         KeyEvent::new(code, KeyModifiers::NONE)
     }
 
-    fn make_linked_page(n: usize) -> Document {
-        let url = Url::parse(&format!("https://site.example/page/{n}")).unwrap();
-        let next_url = Url::parse(&format!("https://site.example/page/{}", n + 1)).unwrap();
-        let frag_url = Url::parse(&format!("https://site.example/page/{n}#bottom")).unwrap();
-        let mut blocks = vec![
-            Block::Heading {
-                level: 1,
-                spans: vec![InlineSpan::plain(format!("Page {n}"))],
-                fragment: Some("top".to_string()),
-            },
-            Block::Paragraph(vec![
-                InlineSpan::link(format!("Next Page {}", n + 1), 0),
-                InlineSpan::plain(" | "),
-                InlineSpan::link("Jump to Bottom", 1),
-            ]),
-        ];
-        for i in 0..25 {
-            blocks.push(Block::Paragraph(vec![InlineSpan::plain(format!(
-                "Filler line {i} on page {n}."
-            ))]));
-        }
-        let bottom_idx = blocks.len();
-        blocks.push(Block::Heading {
-            level: 2,
-            spans: vec![InlineSpan::plain("Bottom Section")],
-            fragment: Some("bottom".to_string()),
-        });
-
-        Document {
-            url: Some(url),
-            title: format!("Page {n}"),
-            blocks,
-            links: vec![
-                Link {
-                    id: 0,
-                    href: next_url,
-                    text: format!("Next Page {}", n + 1),
-                },
-                Link {
-                    id: 1,
-                    href: frag_url,
-                    text: "Jump to Bottom".to_string(),
-                },
-            ],
-            headings: Vec::new(),
-            anchors: vec![
-                Anchor {
-                    id: "top".to_string(),
-                    block_index: 0,
-                },
-                Anchor {
-                    id: "bottom".to_string(),
-                    block_index: bottom_idx,
-                },
-            ],
-        }
-    }
-
     #[test]
-    fn follows_nested_links_via_tab_and_hints_jumps_anchor_and_restores_history() {
-        let mut state = AppState::new(80, 14);
+    fn opens_12_tabs_switches_closes_and_reopens_cleanly() {
+        let mut state = AppState::new(100, 24);
+        assert_eq!(state.tabs.len(), 1);
 
-        // Load Page 1
-        let cmd = update(&mut state, Message::Navigate("https://site.example/page/1".into()))
+        for _ in 0..11 {
+            update(&mut state, Message::NewTab);
+        }
+        assert_eq!(state.tabs.len(), 12);
+        assert_eq!(state.tabs.active_index(), 11);
+
+        // Load a page in tab 12, close it, then reopen it via `u`.
+        let cmd = update(&mut state, Message::Navigate("https://tab12.example/".into()))
             .expect("expected fetch");
-        let Command::Fetch { request_id, .. } = cmd else {
-            panic!("expected fetch");
-        };
-        update(
-            &mut state,
-            Message::PageLoaded {
-                request_id,
-                document: Box::new(make_linked_page(1)),
-            },
-        );
+        assert!(matches!(cmd, Command::Fetch { .. }));
 
-        // Focus link 0 via Tab, then scroll Page 1 to a distinct non-zero offset before following
-        update(&mut state, Message::FocusNextLink);
-        assert_eq!(state.focused_link, Some(0));
-        update(&mut state, Message::ScrollDown(9));
-        let page1_scroll = state.scroll_y;
-        assert!(page1_scroll > 0);
+        let abort_cmd = update(&mut state, Message::CloseTab);
+        assert!(matches!(abort_cmd, Some(Command::AbortTabFetch { .. })));
+        assert_eq!(state.tabs.len(), 11);
 
-        // Follow 5 nested links alternating between Tab+Enter and LinkHints (`f`)
-        for target_page in 2..=6 {
-            let cmd = if target_page % 2 == 0 {
-                update(&mut state, Message::FollowFocusedLink).expect("expected fetch")
-            } else {
-                update(&mut state, Message::ScrollTop);
-                update(&mut state, Message::EnterLinkHints);
-                assert_eq!(state.mode, Mode::LinkHints);
-                let label = state.link_hints.hints[0].label.clone();
-                let mut produced = None;
-                for ch in label.chars() {
-                    produced = update(&mut state, Message::HintChar(ch));
-                }
-                produced.expect("hint exact match should produce fetch")
-            };
-
-            let Command::Fetch { request_id, url } = cmd else {
-                panic!("expected fetch");
-            };
-            assert_eq!(url.as_str(), format!("https://site.example/page/{target_page}"));
-            update(
-                &mut state,
-                Message::PageLoaded {
-                    request_id,
-                    document: Box::new(make_linked_page(target_page)),
-                },
-            );
-            assert_eq!(state.document.title, format!("Page {target_page}"));
-            update(&mut state, Message::FocusNextLink);
-        }
-
-        // Jump to in-page `#bottom` anchor without triggering any HTTP fetch!
-        update(&mut state, Message::ScrollTop);
-        update(&mut state, Message::FocusNextLink); // link 1 -> #bottom
-        assert_eq!(state.focused_link, Some(1));
-        let anchor_cmd = update(&mut state, Message::FollowFocusedLink);
-        assert!(anchor_cmd.is_none(), "fragment jump must not re-fetch");
-        assert!(state.scroll_y > 10, "viewport should scroll to #bottom");
-        assert!(state.address.ends_with("#bottom"));
-
-        // Go back from `#bottom` to top of Page 6 (same document, no fetch)
-        assert!(update(&mut state, Message::HistoryBack).is_none());
-        assert_eq!(state.scroll_y, 0);
-
-        // Walk back to Page 1 and confirm scroll & focused link restore accurately
-        for expected_page in (1..=5).rev() {
-            let cmd = update(&mut state, Message::HistoryBack).expect("expected fetch");
-            let Command::Fetch { request_id, url } = cmd else {
-                panic!("expected fetch");
-            };
-            assert_eq!(url.as_str(), format!("https://site.example/page/{expected_page}"));
-            update(
-                &mut state,
-                Message::PageLoaded {
-                    request_id,
-                    document: Box::new(make_linked_page(expected_page)),
-                },
-            );
-        }
-
-        assert_eq!(state.document.title, "Page 1");
-        assert_eq!(state.scroll_y, page1_scroll);
-        assert_eq!(state.focused_link, Some(0));
-
-        // Forward back to Page 2
-        let fwd_cmd = update(&mut state, Message::HistoryForward).expect("expected fetch");
-        assert!(matches!(fwd_cmd, Command::Fetch { url, .. } if url.as_str().ends_with("/page/2")));
-    }
-
-    #[test]
-    fn modes_isolate_keys_so_typing_q_does_not_quit() {
-        let mut state = AppState::new(80, 24);
-
-        // AddressInput mode
-        update(&mut state, Message::OpenAddressBar);
-        assert_eq!(state.mode, Mode::AddressInput);
-        let msg = map_key(&state, key(KeyCode::Char('q')));
-        update(&mut state, msg);
-        assert!(!state.should_quit);
-        assert_eq!(state.address_input.buffer, "q");
-
-        // Submit plain query -> falls back to search engine
-        update(&mut state, Message::AddressChar(' '));
-        update(&mut state, Message::AddressChar('r'));
-        let cmd = update(&mut state, Message::AddressSubmit).expect("expected search fetch");
+        let reopen_cmd = update(&mut state, Message::ReopenClosedTab)
+            .expect("reopening closed URL tab triggers fetch");
         assert!(matches!(
-            cmd,
-            Command::Fetch { url, .. } if url.as_str().contains("duckduckgo.com") && url.as_str().contains("q+r")
+            reopen_cmd,
+            Command::Fetch { url, .. } if url.as_str() == "https://tab12.example/"
         ));
-        assert_eq!(state.mode, Mode::Normal);
+        assert_eq!(state.tabs.len(), 12);
 
-        // LinkHints mode
-        update(&mut state, Message::EnterLinkHints);
-        assert_eq!(state.mode, Mode::LinkHints);
-        let hint_msg = map_key(&state, key(KeyCode::Char('q')));
-        assert!(matches!(hint_msg, Message::HintChar('q')));
-        assert!(!state.should_quit);
+        // Next / prev wrap around
+        update(&mut state, Message::NextTab);
+        assert_eq!(state.tabs.active_index(), 0);
+        update(&mut state, Message::PrevTab);
+        assert_eq!(state.tabs.active_index(), 11);
     }
 
     #[test]
-    fn discards_stale_page_loaded_events() {
+    fn outline_pane_selects_and_jumps_to_heading_and_returns_focus() {
+        let mut state = AppState::new(100, 14);
+        assert!(!state.outline_visible());
+        assert_eq!(state.focus, FocusTarget::Document);
+
+        update(&mut state, Message::ToggleOutline);
+        assert!(state.outline_visible());
+        assert_eq!(state.focus, FocusTarget::Outline);
+
+        // Move down to H2 "Pipeline Architecture" (index 2) and jump
+        update(&mut state, Message::OutlineDown);
+        update(&mut state, Message::OutlineDown);
+        assert_eq!(state.tabs.active().outline_selected, 2);
+
+        update(&mut state, Message::OutlineJump { return_focus: true });
+        assert_eq!(state.focus, FocusTarget::Document);
+        assert!(state.tabs.active().scroll_y > 0);
+    }
+
+    #[test]
+    fn live_in_page_search_finds_and_cycles_matches() {
+        let mut state = AppState::new(80, 14);
+        update(&mut state, Message::StartSearch);
+        assert_eq!(state.mode, Mode::SearchInput);
+
+        for ch in "tab".chars() {
+            let m = map_key(&state, key(KeyCode::Char(ch)));
+            update(&mut state, m);
+        }
+        assert!(!state.tabs.active().search_matches.is_empty());
+        let total = state.tabs.active().search_matches.len();
+        assert!(total >= 2);
+
+        update(&mut state, Message::SearchCommit);
+        assert_eq!(state.mode, Mode::Normal);
+        let first = state.tabs.active().active_search_match.unwrap();
+
+        update(&mut state, Message::SearchNext);
+        let second = state.tabs.active().active_search_match.unwrap();
+        assert_eq!(second, (first + 1) % total);
+
+        update(&mut state, Message::SearchPrev);
+        assert_eq!(state.tabs.active().active_search_match.unwrap(), first);
+    }
+
+    #[test]
+    fn reader_mode_toggles_cleanly_and_reversibly_per_tab() {
+        let mut state = AppState::new(100, 24);
+        let html = r#"<!DOCTYPE html><html><head><title>Article</title></head><body>
+            <nav><a href="/a">A</a><a href="/b">B</a><a href="/c">C</a></nav>
+            <article><h1>Main Title</h1><p>This is a genuine long article paragraph with plenty of readable text, punctuation, and insight for testing Reader Mode heuristics cleanly.</p></article>
+            <footer>Site Footer Boilerplate</footer>
+        </body></html>"#;
+        let url = Url::parse("https://news.example/post").unwrap();
+        let doc = parse_html(html, Some(&url));
+
+        let cmd = update(&mut state, Message::Navigate(url.to_string())).unwrap();
+        let Command::Fetch {
+            tab_id, request_id, ..
+        } = cmd
+        else {
+            panic!("expected fetch");
+        };
+        update(
+            &mut state,
+            Message::PageLoaded {
+                tab_id,
+                request_id,
+                document: Box::new(doc),
+            },
+        );
+
+        assert!(!state.tabs.active().reader_mode);
+        assert!(
+            state
+                .tabs
+                .active()
+                .current_layout()
+                .dump_text()
+                .contains("Site Footer Boilerplate")
+        );
+
+        // Toggle Reader Mode ON
+        update(&mut state, Message::ToggleReaderMode);
+        assert!(state.tabs.active().reader_mode);
+        let reader_text = state.tabs.active().current_layout().dump_text();
+        assert!(reader_text.contains("Main Title"));
+        assert!(!reader_text.contains("Site Footer Boilerplate"));
+
+        // Toggle Reader Mode OFF -> full DOM restored instantaneously
+        update(&mut state, Message::ToggleReaderMode);
+        assert!(!state.tabs.active().reader_mode);
+        assert!(
+            state
+                .tabs
+                .active()
+                .current_layout()
+                .dump_text()
+                .contains("Site Footer Boilerplate")
+        );
+    }
+
+    #[test]
+    fn hint_new_tab_opens_link_in_fresh_tab_and_preserves_original_tab() {
         let mut state = AppState::new(80, 24);
-        let cmd1 = update(&mut state, Message::Navigate("https://a.example".into())).unwrap();
-        let cmd2 = update(&mut state, Message::Navigate("https://b.example".into())).unwrap();
+        let orig_url = Url::parse("https://origin.example/").unwrap();
+        let target_url = Url::parse("https://dest.example/").unwrap();
+        let doc = Document {
+            url: Some(orig_url.clone()),
+            title: "Origin".to_string(),
+            blocks: vec![Block::Paragraph(vec![InlineSpan::link("Go Dest", 0)])],
+            links: vec![Link {
+                id: 0,
+                href: target_url.clone(),
+                text: "Go Dest".to_string(),
+            }],
+            headings: Vec::new(),
+            anchors: vec![Anchor {
+                id: "top".to_string(),
+                block_index: 0,
+            }],
+            source_html: None,
+        };
 
-        let Command::Fetch { request_id: id1, .. } = cmd1 else {
+        let cmd = update(&mut state, Message::Navigate(orig_url.to_string())).unwrap();
+        let Command::Fetch {
+            tab_id, request_id, ..
+        } = cmd
+        else {
             panic!("expected fetch");
         };
-        let Command::Fetch { request_id: id2, .. } = cmd2 else {
-            panic!("expected fetch");
-        };
-        assert_ne!(id1, id2);
-
-        let mut stale_doc = Document::welcome();
-        stale_doc.title = "Stale".to_string();
         update(
             &mut state,
             Message::PageLoaded {
-                request_id: id1,
-                document: Box::new(stale_doc),
+                tab_id,
+                request_id,
+                document: Box::new(doc),
             },
         );
-        assert!(state.loading);
-        assert_ne!(state.document.title, "Stale");
 
-        let mut fresh_doc = Document::welcome();
-        fresh_doc.title = "Fresh".to_string();
         update(
             &mut state,
-            Message::PageLoaded {
-                request_id: id2,
-                document: Box::new(fresh_doc),
+            Message::EnterLinkHints {
+                open_in_new_tab: true,
             },
         );
-        assert!(!state.loading);
-        assert_eq!(state.document.title, "Fresh");
+        let label = state.link_hints.hints[0].label.clone();
+        let mut spawned = None;
+        for ch in label.chars() {
+            spawned = update(&mut state, Message::HintChar(ch));
+        }
+
+        assert_eq!(state.tabs.len(), 2);
+        assert_eq!(state.tabs.active_index(), 1);
+        assert!(matches!(
+            spawned,
+            Some(Command::Fetch { url, .. }) if url == target_url
+        ));
     }
 }

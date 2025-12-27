@@ -17,6 +17,10 @@ pub struct Cli {
     #[arg(long, value_name = "WIDTH")]
     pub dump_layout: Option<u16>,
 
+    /// Apply Reader Mode heuristics when used with `--dump` or `--dump-layout`
+    #[arg(long)]
+    pub reader: bool,
+
     /// Search engine URL template containing `{query}` for address-bar search fallback
     #[arg(long, default_value = DEFAULT_SEARCH_ENGINE_TEMPLATE)]
     pub search_engine: String,

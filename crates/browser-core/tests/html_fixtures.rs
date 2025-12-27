@@ -219,7 +219,7 @@ fn survives_deeply_nested_dom_without_stack_overflow() {
     }
     html.push_str("</body></html>");
 
-    let doc = parse_html_with_options(&html, None, ParseOptions { max_depth: 64 });
+    let doc = parse_html_with_options(&html, None, ParseOptions { max_depth: 64, reader_pruning: false });
     assert_eq!(doc.title, "Untitled");
 }
 
@@ -266,4 +266,34 @@ fn dispatches_plain_text_and_json_responses_cleanly() {
     };
     let doc = json.into_document().unwrap();
     assert!(matches!(&doc.blocks[0], Block::CodeBlock { lang: Some(l), .. } if l == "json"));
+}
+
+
+#[test]
+fn reader_mode_strips_nav_sidebar_footer_and_preserves_article_reversibly() {
+    let url = Url::parse("https://blog.example.org/posts/fast-tui").unwrap();
+    let full = parse_html(&fixture("noisy_blog.html"), Some(&url));
+
+    let full_summary = full.debug_summary();
+    assert!(full_summary.contains("Buy MegaCloud Enterprise Today!"));
+    assert!(full_summary.contains("Copyright 2026 Systems Blog."));
+    assert!(full_summary.contains("We use zero cookies"));
+
+    let reader = full.to_reader_mode().expect("HTML document supports reader mode");
+    assert_eq!(reader.title, "Designing Fast Terminal UIs - Systems Blog");
+
+    let reader_summary = reader.debug_summary();
+    assert!(reader_summary.contains("Designing Fast Terminal UIs"));
+    assert!(reader_summary.contains("Layout Caching"));
+    assert!(reader_summary.contains("responsive terminal browser"));
+    assert!(reader_summary.contains("Ratatui docs"));
+    assert!(!reader_summary.contains("Buy MegaCloud Enterprise Today!"));
+    assert!(!reader_summary.contains("Copyright 2026 Systems Blog."));
+    assert!(!reader_summary.contains("We use zero cookies"));
+    assert!(!reader_summary.contains("Share on X"));
+    assert_eq!(reader.links.len(), 1);
+    assert_eq!(reader.links[0].href.as_str(), "https://ratatui.rs/");
+
+    // Original full document remains untouched (reversible toggle).
+    assert!(full.debug_summary().contains("Buy MegaCloud Enterprise Today!"));
 }

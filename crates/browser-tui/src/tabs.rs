@@ -1,0 +1,351 @@
+use browser_core::{Document, History};
+use browser_widgets::{
+    DocumentLayout, LayoutCache, SearchMatch, TabItem, find_matches, first_match_from_row,
+};
+use url::Url;
+
+const MAX_CLOSED_TABS: usize = 20;
+const INACTIVE_READER_CACHE_THRESHOLD: usize = 8;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingRestore {
+    pub scroll_y: usize,
+    pub scroll_x: usize,
+    pub focused_link: Option<usize>,
+    pub fragment: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ClosedTab {
+    pub url: Option<Url>,
+    pub title: String,
+    pub scroll_y: usize,
+    pub scroll_x: usize,
+    pub reader_mode: bool,
+}
+
+/// Per-tab independent browsing state (history, full + optional Reader Mode document,
+/// cached layout, scroll offsets, outline cursor, and search matches).
+#[derive(Debug)]
+pub struct Tab {
+    pub id: u64,
+    pub address: String,
+    pub current_url: Option<Url>,
+    pub history: History,
+    pub full_document: Document,
+    pub reader_document: Option<Document>,
+    pub reader_mode: bool,
+    pub doc_version: u64,
+    pub layout_cache: LayoutCache,
+    pub scroll_y: usize,
+    pub scroll_x: usize,
+    pub focused_link: Option<usize>,
+    pub outline_selected: usize,
+    pub search_query: String,
+    pub search_matches: Vec<SearchMatch>,
+    pub active_search_match: Option<usize>,
+    pub loading: bool,
+    pub active_request_id: u64,
+    pub pending_restore: Option<PendingRestore>,
+}
+
+impl Tab {
+    pub fn welcome(id: u64, viewport_width: u16) -> Self {
+        let document = Document::welcome();
+        let start_url = document.url.clone();
+        let mut history = History::new();
+        if let Some(ref url) = start_url {
+            history.push(url.clone(), &document.title);
+        }
+        let layout_cache = LayoutCache::new(1, viewport_width, &document);
+
+        Self {
+            id,
+            address: start_url
+                .as_ref()
+                .map(Url::to_string)
+                .unwrap_or_else(|| "about:start".to_string()),
+            current_url: start_url,
+            history,
+            full_document: document,
+            reader_document: None,
+            reader_mode: false,
+            doc_version: 1,
+            layout_cache,
+            scroll_y: 0,
+            scroll_x: 0,
+            focused_link: None,
+            outline_selected: 0,
+            search_query: String::new(),
+            search_matches: Vec::new(),
+            active_search_match: None,
+            loading: false,
+            active_request_id: 0,
+            pending_restore: None,
+        }
+    }
+
+    /// Returns whichever [`Document`] view is currently active (Reader Mode or Full DOM).
+    pub fn active_document(&self) -> &Document {
+        if self.reader_mode
+            && let Some(ref reader_doc) = self.reader_document
+        {
+            return reader_doc;
+        }
+        &self.full_document
+    }
+
+    pub fn title(&self) -> &str {
+        &self.active_document().title
+    }
+
+    pub fn ensure_layout(&mut self, viewport_width: u16) -> &DocumentLayout {
+        let doc = if self.reader_mode
+            && let Some(ref reader_doc) = self.reader_document
+        {
+            reader_doc
+        } else {
+            &self.full_document
+        };
+        self.layout_cache
+            .get_or_update(self.doc_version, viewport_width, doc)
+    }
+
+    pub fn current_layout(&self) -> &DocumentLayout {
+        self.layout_cache.current()
+    }
+
+    pub fn set_full_document(&mut self, document: Document, viewport_width: u16) {
+        self.full_document = document;
+        self.reader_document = if self.reader_mode {
+            self.full_document.to_reader_mode()
+        } else {
+            None
+        };
+        if self.reader_mode && self.reader_document.is_none() {
+            self.reader_mode = false;
+        }
+        self.doc_version = self.doc_version.wrapping_add(1);
+        self.scroll_y = 0;
+        self.scroll_x = 0;
+        self.focused_link = None;
+        self.outline_selected = 0;
+        let _ = self.ensure_layout(viewport_width);
+        self.recompute_search(false);
+    }
+
+    /// Reversibly toggles Reader Mode on this tab without discarding the full DOM.
+    pub fn toggle_reader_mode(&mut self, viewport_width: u16, viewport_height: u16) -> Result<bool, &'static str> {
+        if self.reader_mode {
+            self.reader_mode = false;
+            self.doc_version = self.doc_version.wrapping_add(1);
+            self.focused_link = None;
+            self.outline_selected = 0;
+            let max_y = self.ensure_layout(viewport_width).max_scroll_y(viewport_height);
+            self.scroll_y = self.scroll_y.min(max_y);
+            self.scroll_x = 0;
+            self.recompute_search(false);
+            return Ok(false);
+        }
+
+        if self.reader_document.is_none() {
+            let Some(reader_doc) = self.full_document.to_reader_mode() else {
+                return Err("Reader Mode is only available for HTML pages");
+            };
+            self.reader_document = Some(reader_doc);
+        }
+
+        self.reader_mode = true;
+        self.doc_version = self.doc_version.wrapping_add(1);
+        self.focused_link = None;
+        self.outline_selected = 0;
+        let max_y = self.ensure_layout(viewport_width).max_scroll_y(viewport_height);
+        self.scroll_y = self.scroll_y.min(max_y);
+        self.scroll_x = 0;
+        self.recompute_search(false);
+        Ok(true)
+    }
+
+    pub fn focused_link_href(&self) -> Option<&str> {
+        let id = self.focused_link?;
+        self.active_document().links.get(id).map(|l| l.href.as_str())
+    }
+
+    pub fn save_current_history_view(&mut self) {
+        let title = self.full_document.title.clone();
+        self.history.save_current_view(
+            Some(&title),
+            self.scroll_y,
+            self.scroll_x,
+            self.focused_link,
+        );
+    }
+
+    pub fn recompute_search(&mut self, jump_to_match: bool) {
+        if self.search_query.trim().is_empty() {
+            self.search_matches.clear();
+            self.active_search_match = None;
+            return;
+        }
+        self.search_matches = find_matches(self.layout_cache.current(), &self.search_query);
+        self.active_search_match = first_match_from_row(&self.search_matches, self.scroll_y);
+        if jump_to_match
+            && let Some(idx) = self.active_search_match
+            && let Some(hit) = self.search_matches.get(idx)
+        {
+            self.scroll_y = hit.row;
+        }
+    }
+
+    pub fn clear_search(&mut self) {
+        self.search_query.clear();
+        self.search_matches.clear();
+        self.active_search_match = None;
+    }
+
+    /// Releases recomputable caches on background tabs to keep memory bounded across 10+ tabs.
+    pub fn compact_background_caches(&mut self) {
+        if !self.reader_mode {
+            self.reader_document = None;
+        }
+    }
+}
+
+/// Manages open browser tabs, active tab selection, and a bounded closed-tab undo stack.
+#[derive(Debug)]
+pub struct TabManager {
+    tabs: Vec<Tab>,
+    active: usize,
+    closed: Vec<ClosedTab>,
+    next_id: u64,
+}
+
+impl TabManager {
+    pub fn new(viewport_width: u16) -> Self {
+        Self {
+            tabs: vec![Tab::welcome(1, viewport_width)],
+            active: 0,
+            closed: Vec::new(),
+            next_id: 2,
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.tabs.len()
+    }
+
+    pub fn active_index(&self) -> usize {
+        self.active
+    }
+
+    pub fn active(&self) -> &Tab {
+        &self.tabs[self.active]
+    }
+
+    pub fn active_mut(&mut self) -> &mut Tab {
+        &mut self.tabs[self.active]
+    }
+
+    pub fn find_by_id_mut(&mut self, tab_id: u64) -> Option<&mut Tab> {
+        self.tabs.iter_mut().find(|t| t.id == tab_id)
+    }
+
+    pub fn any_loading(&self) -> bool {
+        self.tabs.iter().any(|t| t.loading)
+    }
+
+    pub fn tab_items(&self) -> Vec<TabItem<'_>> {
+        self.tabs
+            .iter()
+            .map(|t| TabItem {
+                title: t.title(),
+                loading: t.loading,
+                reader_mode: t.reader_mode,
+            })
+            .collect()
+    }
+
+    pub fn open_new_tab(&mut self, viewport_width: u16, switch_to: bool) -> u64 {
+        if self.tabs.len() >= INACTIVE_READER_CACHE_THRESHOLD {
+            self.tabs[self.active].compact_background_caches();
+        }
+        let id = self.next_id;
+        self.next_id = self.next_id.wrapping_add(1);
+        self.tabs.push(Tab::welcome(id, viewport_width));
+        if switch_to {
+            self.active = self.tabs.len() - 1;
+        }
+        id
+    }
+
+    pub fn switch_to(&mut self, index: usize, viewport_width: u16) -> bool {
+        if index >= self.tabs.len() || index == self.active {
+            return false;
+        }
+        if self.tabs.len() >= INACTIVE_READER_CACHE_THRESHOLD {
+            self.tabs[self.active].compact_background_caches();
+        }
+        self.active = index;
+        // Re-sync layout lazily in case the terminal was resized while this tab was inactive.
+        let _ = self.tabs[self.active].ensure_layout(viewport_width);
+        true
+    }
+
+    pub fn switch_next(&mut self, viewport_width: u16) -> bool {
+        if self.tabs.len() <= 1 {
+            return false;
+        }
+        let next = (self.active + 1) % self.tabs.len();
+        self.switch_to(next, viewport_width)
+    }
+
+    pub fn switch_prev(&mut self, viewport_width: u16) -> bool {
+        if self.tabs.len() <= 1 {
+            return false;
+        }
+        let prev = (self.active + self.tabs.len() - 1) % self.tabs.len();
+        self.switch_to(prev, viewport_width)
+    }
+
+    /// Closes the active tab and returns its `tab_id` (so caller can abort any in-flight fetch).
+    /// When closing the only remaining tab, resets it to the Start Page instead of leaving 0 tabs.
+    pub fn close_active(&mut self, viewport_width: u16) -> (u64, bool) {
+        let removed_id = self.tabs[self.active].id;
+        let snapshot = ClosedTab {
+            url: self.tabs[self.active].current_url.clone(),
+            title: self.tabs[self.active].title().to_string(),
+            scroll_y: self.tabs[self.active].scroll_y,
+            scroll_x: self.tabs[self.active].scroll_x,
+            reader_mode: self.tabs[self.active].reader_mode,
+        };
+
+        let is_non_start = snapshot
+            .url
+            .as_ref()
+            .is_some_and(|u| u.as_str() != "about:start");
+        if is_non_start {
+            if self.closed.len() >= MAX_CLOSED_TABS {
+                self.closed.remove(0);
+            }
+            self.closed.push(snapshot);
+        }
+
+        if self.tabs.len() == 1 {
+            let new_id = self.next_id;
+            self.next_id = self.next_id.wrapping_add(1);
+            self.tabs[0] = Tab::welcome(new_id, viewport_width);
+            return (removed_id, false);
+        }
+
+        self.tabs.remove(self.active);
+        if self.active >= self.tabs.len() {
+            self.active = self.tabs.len() - 1;
+        }
+        let _ = self.tabs[self.active].ensure_layout(viewport_width);
+        (removed_id, true)
+    }
+
+    pub fn pop_closed(&mut self) -> Option<ClosedTab> {
+        self.closed.pop()
+    }
+}

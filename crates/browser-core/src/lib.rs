@@ -3,6 +3,7 @@ pub mod error;
 pub mod html;
 pub mod http;
 pub mod navigation;
+pub mod reader;
 pub mod sanitize;
 
 pub use document::{
@@ -15,4 +16,5 @@ pub use navigation::{
     DEFAULT_SEARCH_ENGINE_TEMPLATE, History, HistoryEntry, is_same_document_url,
     resolve_address_input,
 };
+pub use reader::extract_reader_document;
 pub use sanitize::{sanitize_inline_text, sanitize_terminal_text};

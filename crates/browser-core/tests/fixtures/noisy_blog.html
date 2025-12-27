@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Designing Fast Terminal UIs - Systems Blog</title>
+</head>
+<body>
+  <header class="site-header">
+    <nav class="top-navbar">
+      <a href="/">Home</a>
+      <a href="/archive">Archive</a>
+      <a href="/topics">Topics</a>
+      <a href="/about">About</a>
+      <a href="/rss">RSS</a>
+    </nav>
+    <div class="cookie-banner">We use zero cookies, but click Accept anyway!</div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar-widget">
+      <h3>Popular Posts</h3>
+      <ul>
+        <li><a href="/p1">10 Clickbait Tips</a></li>
+        <li><a href="/p2">Subscribe to our Newsletter</a></li>
+      </ul>
+      <div class="promo-ad">Buy MegaCloud Enterprise Today!</div>
+    </aside>
+
+    <article class="post-content">
+      <h1 id="title">Designing Fast Terminal UIs</h1>
+      <p>A responsive terminal browser separates HTML parsing from viewport layout. Parsing runs once into a compact intermediate representation, while line wrapping updates lazily whenever the terminal width changes.</p>
+      <h2 id="caching">Layout Caching</h2>
+      <p>Caching virtual lines by document version and column width guarantees zero wasted work during rapid scrolling, search highlighting, and tab switching. See the <a href="https://ratatui.rs/">Ratatui docs</a> for buffer rendering patterns.</p>
+      <pre><code class="language-rust">cache.get_or_update(doc_version, viewport_width, &amp;document);</code></pre>
+      <div class="share-buttons">
+        <a href="/share/x">Share on X</a>
+        <a href="/share/hn">Share on HN</a>
+        <a href="/share/reddit">Share on Reddit</a>
+        <a href="/share/email">Email</a>
+      </div>
+    </article>
+  </div>
+
+  <footer class="site-footer">
+    <p>Copyright 2026 Systems Blog. All rights reserved.</p>
+  </footer>
+</body>
+</html>

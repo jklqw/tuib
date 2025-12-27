@@ -1,7 +1,7 @@
 use std::path::Path;
 use url::Url;
 
-use crate::{error::CoreError, sanitize::sanitize_terminal_text};
+use crate::{error::CoreError, reader::extract_reader_document, sanitize::sanitize_terminal_text};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SpanStyle {
@@ -121,6 +121,9 @@ pub struct Document {
     pub links: Vec<Link>,
     pub headings: Vec<Heading>,
     pub anchors: Vec<Anchor>,
+    /// Original HTML source retained for instant, reversible Reader Mode toggling
+    /// without re-fetching over the network.
+    pub source_html: Option<String>,
 }
 
 impl Document {
@@ -165,25 +168,23 @@ impl Document {
                     fragment: Some("top".to_string()),
                 },
                 Block::Paragraph(vec![
-                    InlineSpan::plain("Phase 3 is active: "),
-                    InlineSpan::bold("interactive hyperlink navigation"),
-                    InlineSpan::plain(", "),
-                    InlineSpan::bold("Vimium link hints (f)"),
-                    InlineSpan::plain(", "),
-                    InlineSpan::bold("address bar (o / Ctrl+l)"),
-                    InlineSpan::plain(", "),
-                    InlineSpan::code("#fragment"),
-                    InlineSpan::plain(" jumps, and "),
-                    InlineSpan::bold("back/forward history (H / L)"),
+                    InlineSpan::plain("Phase 4 is active: "),
+                    InlineSpan::bold("multi-tab workspace"),
+                    InlineSpan::plain(", Basalt-inspired "),
+                    InlineSpan::bold("Heading Outline Pane (b)"),
+                    InlineSpan::plain(", live "),
+                    InlineSpan::bold("in-page search (/)"),
+                    InlineSpan::plain(", and reversible "),
+                    InlineSpan::bold("Reader Mode (R)"),
                     InlineSpan::plain("."),
                 ]),
                 Block::Paragraph(vec![
                     InlineSpan::bold("Try links now "),
                     InlineSpan::plain("(press "),
-                    InlineSpan::code("Tab"),
-                    InlineSpan::plain(" or "),
                     InlineSpan::code("f"),
-                    InlineSpan::plain("): "),
+                    InlineSpan::plain(" to follow or "),
+                    InlineSpan::code("F"),
+                    InlineSpan::plain(" to open in a new tab): "),
                     InlineSpan::link("Example Domain", 0),
                     InlineSpan::plain(" · "),
                     InlineSpan::link("DuckDuckGo Lite", 1),
@@ -191,10 +192,13 @@ impl Document {
                     InlineSpan::link("Rust on Wikipedia", 2),
                 ]),
                 Block::Paragraph(vec![
-                    InlineSpan::bold("In-page anchors: "),
+                    InlineSpan::bold("In-page anchors & outline: "),
                     InlineSpan::link("Jump to Controls (#controls)", 3),
                     InlineSpan::plain(" · "),
                     InlineSpan::link("Jump to Architecture (#architecture)", 4),
+                    InlineSpan::plain(" — or press "),
+                    InlineSpan::code("b"),
+                    InlineSpan::plain(" to open the Outline Pane."),
                 ]),
                 Block::Rule,
                 Block::Heading {
@@ -210,19 +214,34 @@ impl Document {
                     ],
                     rows: vec![
                         vec![
+                            vec![InlineSpan::code("t / x / u")],
+                            vec![InlineSpan::plain("New / Close / Reopen tab")],
+                            vec![InlineSpan::plain("gt / gT / [ / ] / Alt+1..9 switch tabs")],
+                        ],
+                        vec![
+                            vec![InlineSpan::code("b / Ctrl+o")],
+                            vec![InlineSpan::plain("Toggle / Focus Outline Pane")],
+                            vec![InlineSpan::plain("Jump directly to any H1-H6 heading")],
+                        ],
+                        vec![
+                            vec![InlineSpan::code("/ and n / N")],
+                            vec![InlineSpan::plain("Live in-page search")],
+                            vec![InlineSpan::plain("Highlights active and inactive matches")],
+                        ],
+                        vec![
+                            vec![InlineSpan::code("R")],
+                            vec![InlineSpan::plain("Toggle Reader Mode")],
+                            vec![InlineSpan::plain("Reversible clutter-free view per tab")],
+                        ],
+                        vec![
                             vec![InlineSpan::code("o / Ctrl+l")],
                             vec![InlineSpan::plain("Focus Address Bar")],
                             vec![InlineSpan::plain("URL, domain, local file, or search query")],
                         ],
                         vec![
-                            vec![InlineSpan::code("Tab / Shift+Tab")],
-                            vec![InlineSpan::plain("Cycle focused link")],
-                            vec![InlineSpan::plain("Enter follows; Esc clears focus")],
-                        ],
-                        vec![
-                            vec![InlineSpan::code("f")],
-                            vec![InlineSpan::plain("Link Hints mode")],
-                            vec![InlineSpan::plain("Type badge letters to jump instantly")],
+                            vec![InlineSpan::code("Tab / f / F")],
+                            vec![InlineSpan::plain("Cycle / Hint / New-tab Hint")],
+                            vec![InlineSpan::plain("gf opens focused link in a new tab")],
                         ],
                         vec![
                             vec![InlineSpan::code("H / L (Alt+Left/Right)")],
@@ -230,18 +249,8 @@ impl Document {
                             vec![InlineSpan::plain("Restores exact scroll offset & link focus")],
                         ],
                         vec![
-                            vec![InlineSpan::code("j / k, Ctrl+d/u, gg/G")],
-                            vec![InlineSpan::plain("Vertical scrolling")],
-                            vec![InlineSpan::plain("h / l / 0 pans wide code & tables")],
-                        ],
-                        vec![
-                            vec![InlineSpan::code("y / Y / O")],
-                            vec![InlineSpan::plain("Copy URL / Copy link / Open external")],
-                            vec![InlineSpan::plain("Handoff media, PDFs, or links to OS")],
-                        ],
-                        vec![
-                            vec![InlineSpan::code("r / q")],
-                            vec![InlineSpan::plain("Reload / Quit")],
+                            vec![InlineSpan::code("r / y / Y / O / q")],
+                            vec![InlineSpan::plain("Reload / Copy / External / Quit")],
                             vec![InlineSpan::plain("Ctrl+c always exits cleanly")],
                         ],
                     ],
@@ -251,13 +260,18 @@ impl Document {
                     spans: vec![InlineSpan::plain("Pipeline Architecture")],
                     fragment: Some("architecture".to_string()),
                 },
+                Block::Heading {
+                    level: 3,
+                    spans: vec![InlineSpan::plain("Three-Crate Separation")],
+                    fragment: Some("three-crates".to_string()),
+                },
                 Block::CodeBlock {
                     lang: Some("text".to_string()),
-                    content: "HTTP/File -> scraper DOM -> browser-core::Document IR -> LayoutCache(version, width) -> browser-widgets::DocumentView -> ratatui Buffer\nTry pressing 'l' and 'h' to horizontally pan this intentionally wide architecture diagram line across narrow terminal windows.".to_string(),
+                    content: "HTTP/File -> scraper DOM (+ Reader Mode) -> browser-core::Document IR -> LayoutCache(version, width) -> TabBar + OutlinePane + DocumentView -> ratatui Buffer\nTry pressing 'l' and 'h' to horizontally pan this intentionally wide architecture diagram line across narrow terminal windows.".to_string(),
                 },
                 Block::Quote(vec![
-                    InlineSpan::plain("Next milestone (Phase 4): "),
-                    InlineSpan::italic("multi-tab workspace, collapsible heading OutlinePane, live in-page search (/), and one-key Reader Mode (r)."),
+                    InlineSpan::plain("Next milestone (Phase 5): "),
+                    InlineSpan::italic("HTML form controls (GET/POST), session cookies, bounded LRU HTTP cache, and persistent bookmarks/history."),
                 ]),
             ],
             links,
@@ -280,6 +294,12 @@ impl Document {
                     block_index: 7,
                     fragment: Some("architecture".to_string()),
                 },
+                Heading {
+                    level: 3,
+                    text: "Three-Crate Separation".to_string(),
+                    block_index: 8,
+                    fragment: Some("three-crates".to_string()),
+                },
             ],
             anchors: vec![
                 Anchor {
@@ -294,8 +314,20 @@ impl Document {
                     id: "architecture".to_string(),
                     block_index: 7,
                 },
+                Anchor {
+                    id: "three-crates".to_string(),
+                    block_index: 8,
+                },
             ],
+            source_html: None,
         }
+    }
+
+    /// Produces a clutter-free Reader Mode view when this document originated from HTML.
+    /// Returns `None` for plain text, JSON, or built-in pages where Reader Mode is not applicable.
+    pub fn to_reader_mode(&self) -> Option<Document> {
+        let html = self.source_html.as_deref()?;
+        Some(extract_reader_document(html, self.url.as_ref()))
     }
 
     pub fn from_plain_text(url: Option<Url>, content: &str) -> Self {
@@ -311,6 +343,7 @@ impl Document {
             links: Vec::new(),
             headings: Vec::new(),
             anchors: Vec::new(),
+            source_html: None,
         }
     }
 
@@ -327,6 +360,7 @@ impl Document {
             links: Vec::new(),
             headings: Vec::new(),
             anchors: Vec::new(),
+            source_html: None,
         }
     }
 
@@ -359,6 +393,7 @@ impl Document {
                 fragment: None,
             }],
             anchors: Vec::new(),
+            source_html: None,
         }
     }
 

@@ -3,9 +3,10 @@ mod cli;
 mod event;
 mod external;
 mod logging;
+mod tabs;
 mod terminal;
 
-use std::{io, process::ExitCode, time::Duration};
+use std::{collections::HashMap, io, process::ExitCode, time::Duration};
 
 use browser_core::{Document, HttpClient, HttpConfig, normalize_target};
 use browser_widgets::DocumentLayout;
@@ -39,11 +40,11 @@ async fn main() -> ExitCode {
     };
 
     if cli.dump {
-        return run_dump(&client, cli.target).await;
+        return run_dump(&client, cli.target, cli.reader).await;
     }
 
     if let Some(width) = cli.dump_layout {
-        return run_dump_layout(&client, cli.target, width).await;
+        return run_dump_layout(&client, cli.target, width, cli.reader).await;
     }
 
     if let Err(err) = logging::init(cli.log_file) {
@@ -65,8 +66,8 @@ async fn main() -> ExitCode {
     }
 }
 
-async fn run_dump(client: &HttpClient, target: Option<String>) -> ExitCode {
-    let doc = match load_target_or_welcome(client, target).await {
+async fn run_dump(client: &HttpClient, target: Option<String>, reader: bool) -> ExitCode {
+    let doc = match load_target_or_welcome(client, target, reader).await {
         Ok(d) => d,
         Err(msg) => {
             eprintln!("error: {msg}");
@@ -77,8 +78,13 @@ async fn run_dump(client: &HttpClient, target: Option<String>) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-async fn run_dump_layout(client: &HttpClient, target: Option<String>, width: u16) -> ExitCode {
-    let doc = match load_target_or_welcome(client, target).await {
+async fn run_dump_layout(
+    client: &HttpClient,
+    target: Option<String>,
+    width: u16,
+    reader: bool,
+) -> ExitCode {
+    let doc = match load_target_or_welcome(client, target, reader).await {
         Ok(d) => d,
         Err(msg) => {
             eprintln!("error: {msg}");
@@ -101,15 +107,23 @@ async fn run_dump_layout(client: &HttpClient, target: Option<String>, width: u16
 async fn load_target_or_welcome(
     client: &HttpClient,
     target: Option<String>,
+    reader: bool,
 ) -> Result<Document, String> {
-    let Some(raw) = target else {
-        return Ok(Document::welcome());
+    let doc = match target {
+        None => Document::welcome(),
+        Some(raw) => {
+            let url = normalize_target(&raw).map_err(|e| e.to_string())?;
+            client
+                .load_document(&url)
+                .await
+                .map_err(|e| e.to_string())?
+        }
     };
-    let url = normalize_target(&raw).map_err(|e| e.to_string())?;
-    client
-        .load_document(&url)
-        .await
-        .map_err(|e| e.to_string())
+    if reader {
+        Ok(doc.to_reader_mode().unwrap_or(doc))
+    } else {
+        Ok(doc)
+    }
 }
 
 async fn run_tui(
@@ -125,7 +139,7 @@ async fn run_tui(
         search_engine,
     );
     let mut events = EventLoop::new(Duration::from_millis(100));
-    let mut inflight: Option<JoinHandle<()>> = None;
+    let mut inflight: HashMap<u64, JoinHandle<()>> = HashMap::new();
 
     if let Some(target) = initial_target
         && let Some(cmd) = update(&mut state, Message::Navigate(target))
@@ -145,17 +159,21 @@ async fn run_tui(
             Event::Resize(w, h) => Message::Resize(w, h),
             Event::Tick => Message::Tick,
             Event::App(AppEvent::PageLoaded {
+                tab_id,
                 request_id,
                 document,
             }) => Message::PageLoaded {
+                tab_id,
                 request_id,
                 document,
             },
             Event::App(AppEvent::LoadFailed {
+                tab_id,
                 request_id,
                 target,
                 error,
             }) => Message::LoadFailed {
+                tab_id,
                 request_id,
                 target,
                 error,
@@ -168,7 +186,7 @@ async fn run_tui(
         }
     }
 
-    if let Some(handle) = inflight {
+    for (_, handle) in inflight.drain() {
         handle.abort();
     }
     Ok(())
@@ -178,31 +196,43 @@ fn spawn_command(
     cmd: Command,
     client: &HttpClient,
     tx: tokio::sync::mpsc::UnboundedSender<Event>,
-    inflight: &mut Option<JoinHandle<()>>,
+    inflight: &mut HashMap<u64, JoinHandle<()>>,
 ) {
     match cmd {
-        Command::Fetch { request_id, url } => {
-            if let Some(prev) = inflight.take() {
+        Command::Fetch {
+            tab_id,
+            request_id,
+            url,
+        } => {
+            if let Some(prev) = inflight.remove(&tab_id) {
                 prev.abort();
             }
             let client = client.clone();
             let target = url.to_string();
-            info!(request_id, url = %url, "starting background fetch");
+            info!(tab_id, request_id, url = %url, "starting background fetch");
 
-            *inflight = Some(tokio::spawn(async move {
+            let handle = tokio::spawn(async move {
                 let app_event = match client.load_document(&url).await {
                     Ok(doc) => AppEvent::PageLoaded {
+                        tab_id,
                         request_id,
                         document: Box::new(doc),
                     },
                     Err(err) => AppEvent::LoadFailed {
+                        tab_id,
                         request_id,
                         target,
                         error: err.to_string(),
                     },
                 };
                 let _ = tx.send(Event::App(app_event));
-            }));
+            });
+            inflight.insert(tab_id, handle);
+        }
+        Command::AbortTabFetch { tab_id } => {
+            if let Some(handle) = inflight.remove(&tab_id) {
+                handle.abort();
+            }
         }
         Command::CopyToClipboard { text, label } => {
             tokio::task::spawn_blocking(move || {

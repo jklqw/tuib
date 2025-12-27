@@ -928,6 +928,7 @@ mod tests {
             links: Vec::new(),
             headings: Vec::new(),
             anchors: Vec::new(),
+            source_html: None,
         };
 
         let layout = DocumentLayout::compute(&doc, 20);
@@ -964,6 +965,7 @@ mod tests {
             }],
             headings: Vec::new(),
             anchors: Vec::new(),
+            source_html: None,
         };
 
         let layout = DocumentLayout::compute(&doc, 18);
@@ -1018,6 +1020,7 @@ mod tests {
                     block_index: 2,
                 },
             ],
+            source_html: None,
         };
 
         let layout = DocumentLayout::compute(&doc, 40);
@@ -1049,6 +1052,7 @@ mod tests {
             links: Vec::new(),
             headings: Vec::new(),
             anchors: Vec::new(),
+            source_html: None,
         };
 
         // 4 columns require at least 2 + 3*3 + 4*6 = 35 cols for grid mode; width 24 triggers stacked cards.
@@ -1078,6 +1082,7 @@ mod tests {
             links: Vec::new(),
             headings: Vec::new(),
             anchors: Vec::new(),
+            source_html: None,
         };
 
         let layout = DocumentLayout::compute(&doc, 24);
