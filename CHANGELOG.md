@@ -2,6 +2,9 @@
 
 All notable milestones of `tui-browser`, organized by incremental development phase.
 
+## [1.2.3] — Complete Rustfmt CI Compliance
+- Resolved all remaining `cargo fmt --all -- --check` diffs in `challenge.rs`, `document.rs`, `github.rs`, `html.rs`, `http.rs`, and `math.rs`.
+
 ## [1.2.2] — Rustfmt CI Formatting Fix
 - Fixed all `cargo fmt --all -- --check` formatting diffs reported by GitHub Actions CI across `browser-core`, `browser-widgets`, and `browser-tui`.
 

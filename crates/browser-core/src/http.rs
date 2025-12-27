@@ -19,9 +19,7 @@ use crate::{
         CacheConfig, CacheControl, CacheLookup, CachePolicy, CacheResponseHeaders, CacheStats,
         HttpCache,
     },
-    challenge::{
-        ChallengeInfo, VerificationPayload, detect_challenge, load_netscape_cookies_file,
-    },
+    challenge::{ChallengeInfo, VerificationPayload, detect_challenge, load_netscape_cookies_file},
     cookies::{CookieJar, SharedCookieJar},
     document::Document,
     error::CoreError,

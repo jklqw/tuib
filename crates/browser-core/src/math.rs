@@ -165,11 +165,7 @@ fn try_parse_single_dollar(input: &str, start: usize) -> Option<(String, usize)>
         if candidate.contains('\n') || candidate.contains('\r') {
             return None;
         }
-        let backslashes = candidate
-            .bytes()
-            .rev()
-            .take_while(|&b| b == b'\\')
-            .count();
+        let backslashes = candidate.bytes().rev().take_while(|&b| b == b'\\').count();
         if !backslashes.is_multiple_of(2) {
             offset = pos + 1;
             continue;
@@ -585,7 +581,10 @@ impl<'a> TexParser<'a> {
             | "mathit" | "mathsf" | "mathtt" | "mathcal" | "mathfrak" | "operatorname"
             | "boldsymbol" | "bm" | "mbox" | "hbox" => {
                 let inner = self.read_arg();
-                if matches!(cmd, "text" | "textrm" | "textbf" | "textit" | "texttt" | "mbox") {
+                if matches!(
+                    cmd,
+                    "text" | "textrm" | "textbf" | "textit" | "texttt" | "mbox"
+                ) {
                     inner
                 } else {
                     render_tex_internal(&inner, false)
@@ -1234,15 +1233,17 @@ mod tests {
         assert_eq!(render_tex_inline(r"\sqrt{x^2 + 1}"), "√(x² + 1)");
         assert_eq!(render_tex_inline(r"\sqrt[3]{8}"), "³√8");
         assert_eq!(render_tex_inline(r"2^{10} \le 10^9 + 7"), "2¹⁰ ≤ 10⁹ + 7");
-        assert_eq!(render_tex_inline(r"a_i \equiv b_i \pmod{m}"), "aᵢ ≡ bᵢ (mod m)");
+        assert_eq!(
+            render_tex_inline(r"a_i \equiv b_i \pmod{m}"),
+            "aᵢ ≡ bᵢ (mod m)"
+        );
         assert_eq!(
             render_tex_inline(r"\forall x \in \mathbb{R}, \alpha + \beta \ne \infty"),
             "∀ x ∈ ℝ, α + β ≠ ∞"
         );
 
-        let cases = render_tex_display(
-            r"\begin{cases} 1 & n = 0 \\ n \cdot (n-1)! & n > 0 \end{cases}",
-        );
+        let cases =
+            render_tex_display(r"\begin{cases} 1 & n = 0 \\ n \cdot (n-1)! & n > 0 \end{cases}");
         assert!(cases.contains("⎧ 1, n = 0"));
         assert!(cases.contains("⎩ n · (n-1)!, n > 0"));
 
@@ -1256,28 +1257,28 @@ mod tests {
         let currency = split_math_segments("Ticket costs $5 and $10 today.");
         assert_eq!(
             currency,
-            vec![MathSegment::Text("Ticket costs $5 and $10 today.".to_string())]
+            vec![MathSegment::Text(
+                "Ticket costs $5 and $10 today.".to_string()
+            )]
         );
+
+        use MathSegment::{Display, Inline};
+        let has_inline = |segs: &[MathSegment], want: &str| {
+            segs.iter().any(|s| matches!(s, Inline { rendered, .. } if rendered == want))
+        };
+        let has_display = |segs: &[MathSegment], want: &str| {
+            segs.iter().any(|s| matches!(s, Display { rendered, .. } if rendered == want))
+        };
 
         let mixed = split_math_segments(
             r"Given $x^2 + y^2 = r^2$ and \(\alpha \le \beta\), we get $$E = mc^2$$.",
         );
-        assert!(mixed.iter().any(
-            |s| matches!(s, MathSegment::Inline { rendered, .. } if rendered == "x² + y² = r²")
-        ));
-        assert!(
-            mixed
-                .iter()
-                .any(|s| matches!(s, MathSegment::Inline { rendered, .. } if rendered == "α ≤ β"))
-        );
-        assert!(mixed.iter().any(
-            |s| matches!(s, MathSegment::Display { rendered, .. } if rendered == "E = mc²")
-        ));
+        assert!(has_inline(&mixed, "x² + y² = r²"));
+        assert!(has_inline(&mixed, "α ≤ β"));
+        assert!(has_display(&mixed, "E = mc²"));
 
         let cf = split_math_segments(r"Compute $$$1 \le n \le 10^5$$$ now.");
-        assert!(cf.iter().any(
-            |s| matches!(s, MathSegment::Inline { rendered, .. } if rendered == "1 ≤ n ≤ 10⁵")
-        ));
+        assert!(has_inline(&cf, "1 ≤ n ≤ 10⁵"));
     }
 
     #[test]

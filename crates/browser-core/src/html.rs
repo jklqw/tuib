@@ -484,13 +484,9 @@ impl DomWalker {
                 }
             }
             "mjx-container" => {
-                let is_display = el
-                    .value()
-                    .attr("display")
-                    .is_some_and(|d| {
-                        d.trim().eq_ignore_ascii_case("true")
-                            || d.trim().eq_ignore_ascii_case("block")
-                    });
+                let is_display = el.value().attr("display").is_some_and(|d| {
+                    d.trim().eq_ignore_ascii_case("true") || d.trim().eq_ignore_ascii_case("block")
+                });
                 if let Some((raw, rendered)) = extract_katex_or_mathml(el, is_display) {
                     if is_display {
                         self.flush_paragraph();
@@ -824,11 +820,7 @@ impl DomWalker {
                 }
             }
             "img" => {
-                if let Some(alt) = el
-                    .value()
-                    .attr("alt")
-                    .or_else(|| el.value().attr("title"))
-                {
+                if let Some(alt) = el.value().attr("alt").or_else(|| el.value().attr("title")) {
                     let alt = collapse_inline_whitespace(&sanitize_inline_text(alt));
                     if !alt.is_empty() {
                         self.inline
@@ -1097,8 +1089,7 @@ impl DomWalker {
         if label.is_empty()
             && let Some(fallback) = anchor_fallback_label(el)
         {
-            self.inline
-                .push_token(&fallback, ctx.style, Some(link_id));
+            self.inline.push_token(&fallback, ctx.style, Some(link_id));
             label = fallback;
         }
 
@@ -1537,7 +1528,10 @@ fn anchor_fallback_label(el: ElementRef<'_>) -> Option<String> {
     }
     let img_sel = Selector::parse("img[alt], img[title]").expect("static selector");
     if let Some(img) = el.select(&img_sel).next()
-        && let Some(val) = img.value().attr("alt").or_else(|| img.value().attr("title"))
+        && let Some(val) = img
+            .value()
+            .attr("alt")
+            .or_else(|| img.value().attr("title"))
     {
         let clean = collapse_inline_whitespace(&sanitize_inline_text(val));
         if !clean.is_empty() {
@@ -1796,9 +1790,7 @@ fn extract_math_script(el: ElementRef<'_>) -> Option<(bool, String)> {
 }
 
 fn has_class_ci(el: ElementRef<'_>, needle: &str) -> bool {
-    el.value()
-        .classes()
-        .any(|c| c.eq_ignore_ascii_case(needle))
+    el.value().classes().any(|c| c.eq_ignore_ascii_case(needle))
 }
 
 fn extract_katex_or_mathml(el: ElementRef<'_>, display: bool) -> Option<(String, String)> {

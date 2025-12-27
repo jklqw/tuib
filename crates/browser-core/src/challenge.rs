@@ -469,7 +469,10 @@ mod tests {
     fn parses_raw_cookie_header_and_netscape_cookies_txt() {
         let p = parse_verification_input("Cookie: cf_clearance=abc123; sid=42").unwrap();
         assert_eq!(p.cookies.len(), 2);
-        assert_eq!(p.cookies[0], ("cf_clearance".to_string(), "abc123".to_string()));
+        assert_eq!(
+            p.cookies[0],
+            ("cf_clearance".to_string(), "abc123".to_string())
+        );
 
         let netscape = "\
 # Netscape HTTP Cookie File

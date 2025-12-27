@@ -635,7 +635,9 @@ impl Document {
                 InlineSpan::bold("URL: "),
                 InlineSpan::code(sanitize_terminal_text(info.url.as_str())),
             ]),
-            Block::Quote(vec![InlineSpan::plain(sanitize_terminal_text(&info.detail))]),
+            Block::Quote(vec![InlineSpan::plain(sanitize_terminal_text(
+                &info.detail,
+            ))]),
         ];
 
         if let Some(ref ray) = info.ray_id {

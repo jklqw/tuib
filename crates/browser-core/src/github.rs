@@ -350,9 +350,10 @@ fn build_blob_nav(links: &mut Vec<Link>, target: &BlobTarget<'_>) -> Vec<Vec<Inl
     }
 
     let parent_url = match path.rsplit_once('/') {
-        Some((dir, _)) if !dir.is_empty() => {
-            Url::parse(&format!("https://github.com/{owner}/{repo}/tree/{git_ref}/{dir}")).ok()
-        }
+        Some((dir, _)) if !dir.is_empty() => Url::parse(&format!(
+            "https://github.com/{owner}/{repo}/tree/{git_ref}/{dir}"
+        ))
+        .ok(),
         _ => Url::parse(&format!("https://github.com/{owner}/{repo}/tree/{git_ref}")).ok(),
     };
     if let Some(u) = parent_url {
@@ -679,7 +680,10 @@ fn build_repo_scaffold(page_url: &Url, _owner: &str, _repo: &str, title: &str) -
 fn build_repo_nav(links: &mut Vec<Link>, owner: &str, repo: &str) -> Vec<Vec<InlineSpan>> {
     let tabs = [
         ("Code", format!("https://github.com/{owner}/{repo}")),
-        ("Issues", format!("https://github.com/{owner}/{repo}/issues")),
+        (
+            "Issues",
+            format!("https://github.com/{owner}/{repo}/issues"),
+        ),
         (
             "Pull Requests",
             format!("https://github.com/{owner}/{repo}/pulls"),
