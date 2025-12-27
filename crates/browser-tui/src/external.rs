@@ -3,8 +3,7 @@ use std::{
     process::{Command, Stdio},
 };
 
-/// Copies `text` to the system clipboard using lightweight native CLI utilities
-/// (no extra heavy crate dependencies).
+/// Copies `text` to the system clipboard using lightweight native CLI utilities.
 pub fn copy_to_clipboard(text: &str) -> Result<&'static str, String> {
     let candidates: &[(&str, &[&str])] = if cfg!(target_os = "macos") {
         &[("pbcopy", &[])]
@@ -45,9 +44,38 @@ pub fn copy_to_clipboard(text: &str) -> Result<&'static str, String> {
     Err("no clipboard tool found (install wl-copy, xclip, or xsel)".to_string())
 }
 
-/// Hands off a URL or local file to the operating system's default browser/viewer,
-/// detaching stdio so child output can never corrupt the TUI.
-pub fn open_external(target: &str) -> Result<(), String> {
+/// Hands off a URL or local file to an optional custom external handler (configured in
+/// `config.toml` as `external_opener = "firefox {url}"`) or the OS default opener.
+/// Never invokes a shell, avoiding command injection from untrusted URLs.
+pub fn open_external(target: &str, custom_opener: Option<&str>) -> Result<(), String> {
+    if let Some(template) = custom_opener {
+        let tokens: Vec<String> = template
+            .split_whitespace()
+            .map(|tok| {
+                if tok.contains("{url}") {
+                    tok.replace("{url}", target)
+                } else {
+                    tok.to_string()
+                }
+            })
+            .collect();
+        let Some((program, args)) = tokens.split_first() else {
+            return Err("custom external_opener command is empty".to_string());
+        };
+        let mut cmd = Command::new(program);
+        cmd.args(args);
+        if !template.contains("{url}") {
+            cmd.arg(target);
+        }
+        return cmd
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("failed to launch '{program}': {e}"));
+    }
+
     let result = if cfg!(target_os = "macos") {
         Command::new("open")
             .arg(target)

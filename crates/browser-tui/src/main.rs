@@ -1,5 +1,6 @@
 mod app;
 mod cli;
+mod config;
 mod event;
 mod external;
 mod logging;
@@ -12,7 +13,7 @@ use browser_core::{
     BookmarkStore, CacheConfig, Document, GlobalHistoryStore, HttpClient, HttpConfig,
     normalize_target,
 };
-use browser_widgets::DocumentLayout;
+use browser_widgets::{DocumentLayout, Theme, ThemePreset, ToastLevel};
 use clap::Parser;
 use tokio::task::JoinHandle;
 use tracing::{error, info, warn};
@@ -20,6 +21,7 @@ use tracing::{error, info, warn};
 use crate::{
     app::{AppState, Command, Message, map_key, update, view},
     cli::Cli,
+    config::{ResolvedKeybindings, load_config, render_default_config_toml},
     event::{AppEvent, Event, EventLoop},
     terminal::TerminalGuard,
 };
@@ -49,17 +51,49 @@ impl StoragePaths {
 async fn main() -> ExitCode {
     let cli = Cli::parse();
 
+    if cli.print_default_config {
+        print!("{}", render_default_config_toml());
+        return ExitCode::SUCCESS;
+    }
+
+    let loaded_cfg = load_config(cli.config.as_deref());
+    let cfg = loaded_cfg.config;
+    let mut startup_warnings = loaded_cfg.warnings;
+
+    let (theme_preset, theme, theme_warnings) = cfg.resolve_theme(cli.theme.as_deref());
+    startup_warnings.extend(theme_warnings);
+
+    let (keybindings, key_warnings) = cfg.resolve_keybindings();
+    startup_warnings.extend(key_warnings);
+
+    let cache_enabled = !cli.no_cache && cfg.cache_enabled;
+    let cache_max_mb = cli.cache_max_mb.unwrap_or(cfg.cache_max_mb);
+    let timeout_secs = cli.timeout_secs.unwrap_or(cfg.timeout_secs);
+    let max_bytes = cli.max_bytes.unwrap_or(cfg.max_response_bytes);
+    let cookie_file = cli.cookie_file.or(cfg.cookie_file);
+    let search_engine = cli.search_engine.unwrap_or(cfg.search_engine);
+    let record_history = !cli.no_history && cfg.record_history;
+    let initial_target = cli.target.or_else(|| {
+        let hp = cfg.homepage.trim();
+        if hp.is_empty() || hp.eq_ignore_ascii_case("about:start") {
+            None
+        } else {
+            Some(hp.to_string())
+        }
+    });
+
     let cache_config = CacheConfig {
-        enabled: !cli.no_cache,
-        max_bytes: cli.cache_max_mb.saturating_mul(1024 * 1024),
+        enabled: cache_enabled,
+        max_bytes: cache_max_mb.saturating_mul(1024 * 1024),
         ..Default::default()
     };
 
     let http_config = HttpConfig {
-        request_timeout: Duration::from_secs(cli.timeout_secs),
-        max_response_bytes: cli.max_bytes,
+        user_agent: cfg.user_agent,
+        request_timeout: Duration::from_secs(timeout_secs),
+        max_response_bytes: max_bytes,
         cache: cache_config,
-        cookie_file: cli.cookie_file.clone(),
+        cookie_file: cookie_file.clone(),
         ..Default::default()
     };
 
@@ -72,11 +106,11 @@ async fn main() -> ExitCode {
     };
 
     if cli.dump {
-        return run_dump(&client, cli.target, cli.reader).await;
+        return run_dump(&client, initial_target, cli.reader).await;
     }
 
     if let Some(width) = cli.dump_layout {
-        return run_dump_layout(&client, cli.target, width, cli.reader).await;
+        return run_dump_layout(&client, initial_target, width, cli.reader).await;
     }
 
     if let Err(err) = logging::init(cli.log_file) {
@@ -84,16 +118,25 @@ async fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
 
+    for w in &startup_warnings {
+        warn!(warning = %w, "configuration warning");
+    }
+
     let data_dir = cli.data_dir.unwrap_or_else(StoragePaths::default_dir);
     let storage_paths = StoragePaths::from_dir(data_dir);
 
-    info!(target = ?cli.target, "starting tui-browser");
+    info!(target = ?initial_target, theme = theme.name, "starting tui-browser");
     let exit = match run_tui(
         client.clone(),
-        cli.target,
-        cli.search_engine,
+        initial_target,
+        search_engine,
         storage_paths,
-        !cli.no_history,
+        record_history,
+        theme_preset,
+        theme,
+        keybindings,
+        cfg.external_opener,
+        startup_warnings,
     )
     .await
     {
@@ -108,7 +151,7 @@ async fn main() -> ExitCode {
         }
     };
 
-    persist_cookies_if_configured(&client, cli.cookie_file.as_ref());
+    persist_cookies_if_configured(&client, cookie_file.as_ref());
     exit
 }
 
@@ -182,12 +225,18 @@ async fn load_target_or_welcome(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn run_tui(
     client: HttpClient,
     initial_target: Option<String>,
     search_engine: String,
     storage_paths: StoragePaths,
     record_history: bool,
+    theme_preset: ThemePreset,
+    theme: Theme,
+    keybindings: ResolvedKeybindings,
+    external_opener: Option<String>,
+    startup_warnings: Vec<String>,
 ) -> io::Result<()> {
     let bookmarks = match BookmarkStore::load_from_file(&storage_paths.bookmarks) {
         Ok(store) => store,
@@ -206,21 +255,37 @@ async fn run_tui(
 
     let mut terminal = TerminalGuard::enter();
     let initial_size = terminal.size()?;
-    let mut state = AppState::with_storage(
+    let mut state = AppState::with_runtime(
         initial_size.width,
         initial_size.height,
         search_engine,
         bookmarks,
         global_history,
         record_history,
+        theme_preset,
+        theme,
+        keybindings,
     );
+
+    if let Some(first_warning) = startup_warnings.first() {
+        state.status_message = first_warning.clone();
+        state.push_toast(first_warning.clone(), ToastLevel::Warning);
+    }
+
     let mut events = EventLoop::new(Duration::from_millis(100));
     let mut inflight: HashMap<u64, JoinHandle<()>> = HashMap::new();
 
     if let Some(target) = initial_target
         && let Some(cmd) = update(&mut state, Message::Navigate(target))
     {
-        spawn_command(cmd, &client, &storage_paths, events.sender(), &mut inflight);
+        spawn_command(
+            cmd,
+            &client,
+            &storage_paths,
+            external_opener.as_deref(),
+            events.sender(),
+            &mut inflight,
+        );
     }
 
     while !state.should_quit {
@@ -262,7 +327,14 @@ async fn run_tui(
         };
 
         if let Some(cmd) = update(&mut state, msg) {
-            spawn_command(cmd, &client, &storage_paths, events.sender(), &mut inflight);
+            spawn_command(
+                cmd,
+                &client,
+                &storage_paths,
+                external_opener.as_deref(),
+                events.sender(),
+                &mut inflight,
+            );
         }
     }
 
@@ -276,6 +348,7 @@ fn spawn_command(
     cmd: Command,
     client: &HttpClient,
     storage_paths: &StoragePaths,
+    external_opener: Option<&str>,
     tx: tokio::sync::mpsc::UnboundedSender<Event>,
     inflight: &mut HashMap<u64, JoinHandle<()>>,
 ) {
@@ -360,7 +433,7 @@ fn spawn_command(
             let removed = client.clear_cache();
             let stats = client.cache_stats();
             let _ = tx.send(Event::App(AppEvent::StatusNote(format!(
-                "Cleared {removed} cached pages (session hits: {}, 304s: {})",
+                "Cleared {removed} cached pages (hits: {}, 304s: {})",
                 stats.hits, stats.revalidations
             ))));
         }
@@ -399,8 +472,9 @@ fn spawn_command(
             });
         }
         Command::OpenExternal { url } => {
+            let custom = external_opener.map(str::to_string);
             tokio::task::spawn_blocking(move || {
-                let note = match external::open_external(&url) {
+                let note = match external::open_external(&url, custom.as_deref()) {
                     Ok(()) => format!("Opened externally: {url}"),
                     Err(err) => err,
                 };

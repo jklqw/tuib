@@ -3,7 +3,7 @@ use url::Url;
 
 use crate::{
     document::Document,
-    html::{DEFAULT_MAX_DOM_DEPTH, ParseOptions, parse_html, parse_subtree, should_skip_element},
+    html::{DEFAULT_MAX_BLOCKS, DEFAULT_MAX_DOM_DEPTH, ParseOptions, parse_html, parse_subtree, should_skip_element},
 };
 
 const NEGATIVE_TOKENS: &[&str] = &[
@@ -54,6 +54,7 @@ pub fn extract_reader_document(html: &str, page_url: Option<&Url>) -> Document {
     let dom = Html::parse_document(html);
     let options = ParseOptions {
         max_depth: DEFAULT_MAX_DOM_DEPTH,
+        max_blocks: DEFAULT_MAX_BLOCKS,
         reader_pruning: true,
     };
 

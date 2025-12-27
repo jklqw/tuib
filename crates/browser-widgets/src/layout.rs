@@ -2,6 +2,8 @@ use browser_core::{Block as DocBlock, Document, FormControlKind, FormField, Inli
 use ratatui::style::{Color, Modifier, Style};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
+use crate::theme::Theme;
+
 /// A styled text fragment on a laid-out virtual terminal row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VirtualSpan {
@@ -110,8 +112,12 @@ pub struct DocumentLayout {
 
 impl DocumentLayout {
     pub fn compute(document: &Document, width: u16) -> Self {
+        Self::compute_with_theme(document, width, &Theme::default())
+    }
+
+    pub fn compute_with_theme(document: &Document, width: u16, theme: &Theme) -> Self {
         let effective_width = (width as usize).max(1);
-        let mut builder = LayoutBuilder::new(effective_width);
+        let mut builder = LayoutBuilder::new(effective_width, theme);
         let mut block_rows = Vec::with_capacity(document.blocks.len());
 
         for block in &document.blocks {
@@ -234,16 +240,28 @@ impl DocumentLayout {
 pub struct LayoutCache {
     doc_version: u64,
     width: u16,
+    theme_version: u64,
     layout: DocumentLayout,
     recomputations: usize,
 }
 
 impl LayoutCache {
     pub fn new(doc_version: u64, width: u16, document: &Document) -> Self {
+        Self::new_with_theme(doc_version, width, 0, document, &Theme::default())
+    }
+
+    pub fn new_with_theme(
+        doc_version: u64,
+        width: u16,
+        theme_version: u64,
+        document: &Document,
+        theme: &Theme,
+    ) -> Self {
         Self {
             doc_version,
             width,
-            layout: DocumentLayout::compute(document, width),
+            theme_version,
+            layout: DocumentLayout::compute_with_theme(document, width, theme),
             recomputations: 1,
         }
     }
@@ -254,10 +272,25 @@ impl LayoutCache {
         width: u16,
         document: &Document,
     ) -> &DocumentLayout {
-        if self.doc_version != doc_version || self.width != width {
+        self.get_or_update_with_theme(doc_version, width, self.theme_version, document, &Theme::default())
+    }
+
+    pub fn get_or_update_with_theme(
+        &mut self,
+        doc_version: u64,
+        width: u16,
+        theme_version: u64,
+        document: &Document,
+        theme: &Theme,
+    ) -> &DocumentLayout {
+        if self.doc_version != doc_version
+            || self.width != width
+            || self.theme_version != theme_version
+        {
             self.doc_version = doc_version;
             self.width = width;
-            self.layout = DocumentLayout::compute(document, width);
+            self.theme_version = theme_version;
+            self.layout = DocumentLayout::compute_with_theme(document, width, theme);
             self.recomputations += 1;
         }
         &self.layout
@@ -272,17 +305,19 @@ impl LayoutCache {
     }
 }
 
-struct LayoutBuilder {
+struct LayoutBuilder<'t> {
     width: usize,
+    theme: &'t Theme,
     lines: Vec<VirtualLine>,
     links: Vec<LinkSpan>,
     form_controls: Vec<FormControlRow>,
 }
 
-impl LayoutBuilder {
-    fn new(width: usize) -> Self {
+impl<'t> LayoutBuilder<'t> {
+    fn new(width: usize, theme: &'t Theme) -> Self {
         Self {
             width,
+            theme,
             lines: Vec::new(),
             links: Vec::new(),
             form_controls: Vec::new(),
@@ -293,10 +328,10 @@ impl LayoutBuilder {
         match block {
             DocBlock::Heading { level, spans, .. } => {
                 let color = match level {
-                    1 => Color::Cyan,
-                    2 => Color::Blue,
-                    3 => Color::Green,
-                    _ => Color::Magenta,
+                    1 => self.theme.heading_1,
+                    2 => self.theme.heading_2,
+                    3 => self.theme.heading_3,
+                    _ => self.theme.accent,
                 };
                 let base_style = Style::default().fg(color).add_modifier(Modifier::BOLD);
                 let marker = format!("{} ", "#".repeat((*level).clamp(1, 6) as usize));
@@ -352,7 +387,7 @@ impl LayoutBuilder {
                 self.push_blank_line();
             }
             DocBlock::Paragraph(spans) => {
-                let styled = styled_pieces(spans, Style::default());
+                let styled = styled_pieces(spans, Style::default().fg(self.theme.fg), self.theme);
                 self.wrap_pieces(&styled, Prefix::empty(), Prefix::empty());
                 self.push_blank_line();
             }
@@ -370,7 +405,7 @@ impl LayoutBuilder {
                     } else {
                         "  • ".to_string()
                     };
-                    let styled = styled_pieces(item, Style::default());
+                    let styled = styled_pieces(item, Style::default().fg(self.theme.fg), self.theme);
                     self.wrap_pieces(
                         &styled,
                         Prefix {
@@ -387,9 +422,9 @@ impl LayoutBuilder {
             }
             DocBlock::Quote(spans) => {
                 let quote_base = Style::default()
-                    .fg(Color::Gray)
+                    .fg(self.theme.quote)
                     .add_modifier(Modifier::ITALIC);
-                let styled = styled_pieces(spans, quote_base);
+                let styled = styled_pieces(spans, quote_base, self.theme);
                 let bar = Prefix {
                     text: "│ ",
                     style: Style::default().fg(Color::DarkGray),
@@ -398,8 +433,8 @@ impl LayoutBuilder {
                 self.push_blank_line();
             }
             DocBlock::CodeBlock { lang, content } => {
-                let border_style = Style::default().fg(Color::DarkGray);
-                let code_style = Style::default().fg(Color::Yellow);
+                let border_style = Style::default().fg(self.theme.border);
+                let code_style = Style::default().fg(self.theme.code);
 
                 let label = lang
                     .as_deref()
@@ -673,7 +708,7 @@ impl LayoutBuilder {
                             base
                         }
                     })
-                    .unwrap_or_else(|| resolve_span_style(span, Style::default()));
+                    .unwrap_or_else(|| resolve_span_style(span, Style::default().fg(self.theme.fg), self.theme));
 
                 let remaining = col_width.saturating_sub(used);
                 let span_w = UnicodeWidthStr::width(span.text.as_str());
@@ -747,7 +782,7 @@ impl LayoutBuilder {
                         .add_modifier(Modifier::BOLD),
                     link_id: None,
                 }];
-                pieces.extend(styled_pieces(cell, Style::default()));
+                pieces.extend(styled_pieces(cell, Style::default().fg(self.theme.fg), self.theme));
 
                 self.wrap_pieces(
                     &pieces,
@@ -971,18 +1006,18 @@ fn tokenize_pieces<'a>(pieces: &[StyledPiece<'a>]) -> Vec<Token<'a>> {
     tokens
 }
 
-fn styled_pieces<'a>(spans: &'a [InlineSpan], base: Style) -> Vec<StyledPiece<'a>> {
+fn styled_pieces<'a>(spans: &'a [InlineSpan], base: Style, theme: &Theme) -> Vec<StyledPiece<'a>> {
     spans
         .iter()
         .map(|s| StyledPiece {
             text: s.text.as_str(),
-            style: resolve_span_style(s, base),
+            style: resolve_span_style(s, base, theme),
             link_id: s.link_id,
         })
         .collect()
 }
 
-fn resolve_span_style(span: &InlineSpan, base: Style) -> Style {
+fn resolve_span_style(span: &InlineSpan, base: Style, theme: &Theme) -> Style {
     let mut style = base;
     if span.style.bold {
         style = style.add_modifier(Modifier::BOLD);
@@ -991,11 +1026,11 @@ fn resolve_span_style(span: &InlineSpan, base: Style) -> Style {
         style = style.add_modifier(Modifier::ITALIC);
     }
     if span.style.code {
-        style = style.fg(Color::Yellow);
+        style = style.fg(theme.code);
     }
     if span.link_id.is_some() {
         style = style
-            .fg(Color::LightBlue)
+            .fg(theme.link)
             .add_modifier(Modifier::UNDERLINED);
     }
     style

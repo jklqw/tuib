@@ -1,13 +1,28 @@
 use std::path::PathBuf;
 
-use browser_core::DEFAULT_SEARCH_ENGINE_TEMPLATE;
 use clap::Parser;
 
 #[derive(Debug, Parser)]
-#[command(name = "tui-browser", version, about = "Minimal TUI web browser")]
+#[command(
+    name = "tui-browser",
+    version,
+    about = "Minimal, lightweight Basalt-inspired TUI web browser"
+)]
 pub struct Cli {
-    /// Initial URL or local HTML file to open
+    /// Initial URL or local HTML file to open (overrides config homepage)
     pub target: Option<String>,
+
+    /// Path to TOML configuration file (defaults to $XDG_CONFIG_HOME/tui-browser/config.toml)
+    #[arg(long, value_name = "PATH")]
+    pub config: Option<PathBuf>,
+
+    /// Print the default config.toml to stdout and exit
+    #[arg(long)]
+    pub print_default_config: bool,
+
+    /// Theme preset override: default, dark, or light
+    #[arg(long, value_name = "PRESET")]
+    pub theme: Option<String>,
 
     /// Headless debug mode: fetch and print parsed Document IR to stdout, then exit
     #[arg(long)]
@@ -21,9 +36,9 @@ pub struct Cli {
     #[arg(long)]
     pub reader: bool,
 
-    /// Search engine URL template containing `{query}` for address-bar search fallback
-    #[arg(long, default_value = DEFAULT_SEARCH_ENGINE_TEMPLATE)]
-    pub search_engine: String,
+    /// Search engine URL template containing `{query}` (overrides config.toml)
+    #[arg(long)]
+    pub search_engine: Option<String>,
 
     /// Directory for persistent bookmarks.jsonl and history.jsonl (defaults to $XDG_DATA_HOME/tui-browser)
     #[arg(long, value_name = "DIR")]
@@ -41,17 +56,17 @@ pub struct Cli {
     #[arg(long)]
     pub no_cache: bool,
 
-    /// Maximum memory budget for the LRU HTTP response cache in MiB (default: 16)
-    #[arg(long, default_value_t = 16)]
-    pub cache_max_mb: usize,
+    /// Maximum memory budget for the LRU HTTP response cache in MiB (overrides config.toml)
+    #[arg(long)]
+    pub cache_max_mb: Option<usize>,
 
-    /// HTTP request timeout in seconds
-    #[arg(long, default_value_t = 20)]
-    pub timeout_secs: u64,
+    /// HTTP request timeout in seconds (overrides config.toml)
+    #[arg(long)]
+    pub timeout_secs: Option<u64>,
 
-    /// Maximum allowed response size in bytes (default: 5 MiB)
-    #[arg(long, default_value_t = 5 * 1024 * 1024)]
-    pub max_bytes: usize,
+    /// Maximum allowed response size in bytes (overrides config.toml)
+    #[arg(long)]
+    pub max_bytes: Option<usize>,
 
     /// Path to the structured log file (defaults to XDG cache directory)
     #[arg(long)]

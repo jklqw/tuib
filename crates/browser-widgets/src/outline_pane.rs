@@ -7,7 +7,7 @@ use ratatui::{
 };
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use crate::layout::HeadingRow;
+use crate::{layout::HeadingRow, theme::Theme};
 
 /// Basalt-inspired collapsible side pane listing `H1`–`H6` headings for instant section jumps.
 pub struct OutlinePane<'a> {
@@ -15,6 +15,7 @@ pub struct OutlinePane<'a> {
     selected: usize,
     focused: bool,
     current_scroll_y: usize,
+    theme: Option<&'a Theme>,
 }
 
 impl<'a> OutlinePane<'a> {
@@ -24,6 +25,7 @@ impl<'a> OutlinePane<'a> {
             selected,
             focused: false,
             current_scroll_y: 0,
+            theme: None,
         }
     }
 
@@ -36,14 +38,21 @@ impl<'a> OutlinePane<'a> {
         self.current_scroll_y = scroll_y;
         self
     }
+
+    pub fn theme(mut self, theme: &'a Theme) -> Self {
+        self.theme = Some(theme);
+        self
+    }
 }
 
 impl Widget for OutlinePane<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
+        let default_theme = Theme::default();
+        let theme = self.theme.unwrap_or(&default_theme);
         let border_style = if self.focused {
-            Style::default().fg(Color::Cyan)
+            Style::default().fg(theme.border_active)
         } else {
-            Style::default().fg(Color::DarkGray)
+            Style::default().fg(theme.border)
         };
 
         let title = if self.focused {
@@ -119,22 +128,22 @@ impl Widget for OutlinePane<'_> {
 
             let row_style = if is_selected && self.focused {
                 Style::default()
-                    .fg(Color::Black)
-                    .bg(Color::Cyan)
+                    .fg(theme.accent_fg)
+                    .bg(theme.accent)
                     .add_modifier(Modifier::BOLD)
             } else if is_selected {
                 Style::default()
-                    .fg(Color::Cyan)
+                    .fg(theme.accent)
                     .add_modifier(Modifier::BOLD)
             } else if is_active_section {
                 Style::default()
-                    .fg(Color::White)
+                    .fg(theme.fg)
                     .add_modifier(Modifier::BOLD)
             } else {
                 match heading.level {
-                    1 => Style::default().fg(Color::Cyan),
-                    2 => Style::default().fg(Color::Blue),
-                    _ => Style::default().fg(Color::Gray),
+                    1 => Style::default().fg(theme.heading_1),
+                    2 => Style::default().fg(theme.heading_2),
+                    _ => Style::default().fg(theme.muted),
                 }
             };
 

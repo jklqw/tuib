@@ -4,8 +4,9 @@ use browser_core::{
     resolve_address_input, select_radio, toggle_checkbox,
 };
 use browser_widgets::{
-    AddressBar, DocumentView, HintMatch, LinkHint, OutlinePane, PickerItem, PickerModal, StatusBar,
-    TabBar, generate_visible_hints, match_hints,
+    AddressBar, DocumentView, HelpModal, HintMatch, LinkHint, OutlinePane, PickerItem,
+    PickerModal, StatusBar, TabBar, Theme, ThemePreset, Toast, ToastLevel,
+    generate_visible_hints, match_hints,
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{
@@ -15,11 +16,15 @@ use ratatui::{
 };
 use url::Url;
 
-use crate::tabs::{PendingRestore, TabManager};
+use crate::{
+    config::{BindableAction, ResolvedKeybindings},
+    tabs::{PendingRestore, TabManager},
+};
 
 const HORIZONTAL_STEP: usize = 4;
 const OUTLINE_PANE_WIDTH: u16 = 28;
 const MIN_WIDTH_FOR_OUTLINE: u16 = 50;
+const DEFAULT_TOAST_TICKS: u8 = 30; // ~3 seconds at 100ms tick rate
 
 /// Strict focus owner within Normal mode (Basalt-style pane routing).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,6 +61,13 @@ pub struct PickerState {
     pub selected: usize,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToastState {
+    pub message: String,
+    pub level: ToastLevel,
+    pub ttl_ticks: u8,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     Normal,
@@ -64,6 +76,7 @@ pub enum Mode {
     SearchInput,
     FormInput { field_id: usize },
     Picker { kind: PickerKind },
+    Help { scroll: usize },
 }
 
 impl Mode {
@@ -80,6 +93,7 @@ impl Mode {
             Mode::FormInput { .. } => "FORM EDIT",
             Mode::Picker { kind: PickerKind::Bookmarks } => "BOOKMARKS",
             Mode::Picker { kind: PickerKind::History } => "HISTORY",
+            Mode::Help { .. } => "HELP",
         }
     }
 
@@ -94,6 +108,7 @@ impl Mode {
             Mode::SearchInput => Color::Magenta,
             Mode::FormInput { .. } => Color::Green,
             Mode::Picker { .. } => Color::LightMagenta,
+            Mode::Help { .. } => Color::LightCyan,
         }
     }
 }
@@ -299,6 +314,12 @@ pub enum Message {
     PickerSelect { open_in_new_tab: bool },
     PickerDeleteSelected,
     PickerClose,
+    // Help & Theme (Phase 6)
+    OpenHelp,
+    HelpScrollDown(usize),
+    HelpScrollUp(usize),
+    HelpClose,
+    CycleTheme,
     // Reader Mode
     ToggleReaderMode,
     // History & External
@@ -348,6 +369,11 @@ pub struct AppState {
     pub terminal_height: u16,
     pub viewport_width: u16,
     pub viewport_height: u16,
+    pub theme_preset: ThemePreset,
+    pub theme: Theme,
+    pub theme_version: u64,
+    pub keybindings: ResolvedKeybindings,
+    pub toast: Option<ToastState>,
     pub status_message: String,
     pub spinner_frame: usize,
     pub pending_key: Option<char>,
@@ -386,9 +412,37 @@ impl AppState {
         global_history: GlobalHistoryStore,
         record_global_history: bool,
     ) -> Self {
+        Self::with_runtime(
+            terminal_width,
+            terminal_height,
+            search_engine_template,
+            bookmarks,
+            global_history,
+            record_global_history,
+            ThemePreset::Default,
+            Theme::default(),
+            ResolvedKeybindings::default(),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_runtime(
+        terminal_width: u16,
+        terminal_height: u16,
+        search_engine_template: String,
+        bookmarks: BookmarkStore,
+        global_history: GlobalHistoryStore,
+        record_global_history: bool,
+        theme_preset: ThemePreset,
+        theme: Theme,
+        keybindings: ResolvedKeybindings,
+    ) -> Self {
         let (viewport_width, viewport_height) =
             compute_viewport_inner(terminal_width, terminal_height, false);
-        let tabs = TabManager::new(viewport_width);
+        let mut tabs = TabManager::new(viewport_width);
+        let _ = tabs
+            .active_mut()
+            .ensure_layout_with_theme(viewport_width, 1, &theme);
 
         Self {
             mode: Mode::Normal,
@@ -406,11 +460,29 @@ impl AppState {
             terminal_height,
             viewport_width,
             viewport_height,
+            theme_preset,
+            theme,
+            theme_version: 1,
+            keybindings,
+            toast: None,
             status_message: "Ready".to_string(),
             spinner_frame: 0,
             pending_key: None,
             should_quit: false,
         }
+    }
+
+    pub fn push_toast(&mut self, message: impl Into<String>, level: ToastLevel) {
+        let msg = message.into();
+        let ttl = match level {
+            ToastLevel::Warning | ToastLevel::Error => 55,
+            ToastLevel::Info | ToastLevel::Success => DEFAULT_TOAST_TICKS,
+        };
+        self.toast = Some(ToastState {
+            message: msg,
+            level,
+            ttl_ticks: ttl,
+        });
     }
 
     pub fn picker_match_count(&self, kind: PickerKind) -> usize {
@@ -446,8 +518,10 @@ impl AppState {
         );
         self.viewport_width = w;
         self.viewport_height = h;
+        let tv = self.theme_version;
+        let theme = &self.theme;
         let tab = self.tabs.active_mut();
-        let layout = tab.ensure_layout(w);
+        let layout = tab.ensure_layout_with_theme(w, tv, theme);
         let max_y = layout.max_scroll_y(h);
         let max_x = layout.max_scroll_x(w);
         tab.scroll_y = tab.scroll_y.min(max_y);
@@ -845,6 +919,7 @@ pub fn map_key(state: &AppState, key: KeyEvent) -> Message {
         Mode::SearchInput => map_search_key(key),
         Mode::FormInput { .. } => map_form_input_key(key),
         Mode::Picker { .. } => map_picker_key(key),
+        Mode::Help { .. } => map_help_key(key),
         Mode::Normal => match state.focus {
             FocusTarget::Outline => map_outline_key(state, key),
             FocusTarget::Document => map_document_key(state, key),
@@ -917,6 +992,34 @@ fn map_form_input_key(key: KeyEvent) -> Message {
     }
 }
 
+fn map_help_key(key: KeyEvent) -> Message {
+    match key.code {
+        KeyCode::Esc | KeyCode::Char('?') | KeyCode::Char('q') => Message::HelpClose,
+        KeyCode::Char('j') | KeyCode::Down => Message::HelpScrollDown(1),
+        KeyCode::Char('k') | KeyCode::Up => Message::HelpScrollUp(1),
+        KeyCode::PageDown | KeyCode::Char(' ') => Message::HelpScrollDown(10),
+        KeyCode::PageUp => Message::HelpScrollUp(10),
+        _ => Message::Noop,
+    }
+}
+
+fn action_to_message(action: BindableAction) -> Message {
+    match action {
+        BindableAction::Quit => Message::Quit,
+        BindableAction::Reload => Message::Reload,
+        BindableAction::OpenAddressBar => Message::OpenAddressBar,
+        BindableAction::ToggleOutline => Message::ToggleOutline,
+        BindableAction::ToggleReaderMode => Message::ToggleReaderMode,
+        BindableAction::NewTab => Message::NewTab,
+        BindableAction::CloseTab => Message::CloseTab,
+        BindableAction::OpenBookmarks => Message::OpenPicker(PickerKind::Bookmarks),
+        BindableAction::OpenHistory => Message::OpenPicker(PickerKind::History),
+        BindableAction::ToggleBookmark => Message::ToggleBookmark,
+        BindableAction::CycleTheme => Message::CycleTheme,
+        BindableAction::OpenHelp => Message::OpenHelp,
+    }
+}
+
 fn map_picker_key(key: KeyEvent) -> Message {
     if key.modifiers.contains(KeyModifiers::CONTROL) {
         return match key.code {
@@ -968,8 +1071,16 @@ fn map_outline_key(state: &AppState, key: KeyEvent) -> Message {
         };
     }
 
+    if let KeyCode::Char(c) = key.code
+        && let Some(&action) = state.keybindings.overrides.get(&c)
+    {
+        return action_to_message(action);
+    }
+
     match key.code {
         KeyCode::Char('q') => Message::Quit,
+        KeyCode::Char('?') => Message::OpenHelp,
+        KeyCode::Char('T') => Message::CycleTheme,
         KeyCode::Char('j') | KeyCode::Down => Message::OutlineDown,
         KeyCode::Char('k') | KeyCode::Up => Message::OutlineUp,
         KeyCode::Char('g') => Message::PrefixKey('g'),
@@ -1334,6 +1445,10 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
         }
         Message::NextTab => {
             if state.tabs.switch_next(state.viewport_width) {
+                let w = state.viewport_width;
+                let tv = state.theme_version;
+                let theme = &state.theme;
+                let _ = state.tabs.active_mut().ensure_layout_with_theme(w, tv, theme);
                 state.focus = FocusTarget::Document;
                 state.status_message = format!(
                     "Tab {}/{}: {}",
@@ -1346,6 +1461,10 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
         }
         Message::PrevTab => {
             if state.tabs.switch_prev(state.viewport_width) {
+                let w = state.viewport_width;
+                let tv = state.theme_version;
+                let theme = &state.theme;
+                let _ = state.tabs.active_mut().ensure_layout_with_theme(w, tv, theme);
                 state.focus = FocusTarget::Document;
                 state.status_message = format!(
                     "Tab {}/{}: {}",
@@ -1358,6 +1477,10 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
         }
         Message::SelectTab(index) => {
             if state.tabs.switch_to(index, state.viewport_width) {
+                let w = state.viewport_width;
+                let tv = state.theme_version;
+                let theme = &state.theme;
+                let _ = state.tabs.active_mut().ensure_layout_with_theme(w, tv, theme);
                 state.focus = FocusTarget::Document;
                 state.status_message = format!(
                     "Tab {}/{}: {}",
@@ -1674,10 +1797,14 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
             }
             if state.bookmarks.contains(&url) {
                 state.bookmarks.remove_by_url(&url);
-                state.status_message = format!("Removed bookmark: {title}");
+                let msg = format!("Removed bookmark: {title}");
+                state.status_message = msg.clone();
+                state.push_toast(msg, ToastLevel::Info);
             } else {
                 state.bookmarks.add_or_update(url, title.clone());
-                state.status_message = format!("Bookmarked: {title}");
+                let msg = format!("Bookmark saved: {title}");
+                state.status_message = msg.clone();
+                state.push_toast(msg, ToastLevel::Success);
             }
             Some(Command::PersistBookmarks(state.bookmarks.clone()))
         }
@@ -1788,6 +1915,41 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
         Message::PickerClose => {
             state.mode = Mode::Normal;
             state.status_message = "Closed picker".to_string();
+            None
+        }
+        // ==================== Help & Theme (Phase 6) ====================
+        Message::OpenHelp => {
+            state.mode = Mode::Help { scroll: 0 };
+            None
+        }
+        Message::HelpScrollDown(lines) => {
+            if let Mode::Help { scroll } = &mut state.mode {
+                let max = HelpModal::line_count(state.keybindings.help_entries.len());
+                *scroll = scroll.saturating_add(lines).min(max);
+            }
+            None
+        }
+        Message::HelpScrollUp(lines) => {
+            if let Mode::Help { scroll } = &mut state.mode {
+                *scroll = scroll.saturating_sub(lines);
+            }
+            None
+        }
+        Message::HelpClose => {
+            state.mode = Mode::Normal;
+            None
+        }
+        Message::CycleTheme => {
+            state.theme_preset = state.theme_preset.next();
+            state.theme = Theme::from_preset(state.theme_preset);
+            state.theme_version = state.theme_version.wrapping_add(1);
+            let w = state.viewport_width;
+            let tv = state.theme_version;
+            let theme = &state.theme;
+            let _ = state.tabs.active_mut().ensure_layout_with_theme(w, tv, theme);
+            let msg = format!("Theme switched to '{}'", state.theme.name);
+            state.status_message = msg.clone();
+            state.push_toast(msg, ToastLevel::Info);
             None
         }
         // ==================== Reader Mode ====================
@@ -2010,7 +2172,15 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
             None
         }
         Message::StatusNote(note) => {
-            state.status_message = note;
+            let level = if note.to_ascii_lowercase().contains("error")
+                || note.to_ascii_lowercase().contains("failed")
+            {
+                ToastLevel::Error
+            } else {
+                ToastLevel::Success
+            };
+            state.status_message = note.clone();
+            state.push_toast(note, level);
             None
         }
         Message::PrefixKey(c) => {
@@ -2039,6 +2209,13 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
             if state.tabs.any_loading() {
                 state.spinner_frame = state.spinner_frame.wrapping_add(1);
             }
+            if let Some(ref mut toast) = state.toast {
+                if toast.ttl_ticks <= 1 {
+                    state.toast = None;
+                } else {
+                    toast.ttl_ticks -= 1;
+                }
+            }
             None
         }
         Message::Noop => None,
@@ -2060,7 +2237,8 @@ pub fn view(frame: &mut Frame, state: &AppState) {
     frame.render_widget(
         TabBar::new(&tab_items, state.tabs.active_index())
             .spinner_frame(state.spinner_frame)
-            .outline_open(state.outline_visible()),
+            .outline_open(state.outline_visible())
+            .theme(&state.theme),
         rows[0],
     );
 
@@ -2079,7 +2257,8 @@ pub fn view(frame: &mut Frame, state: &AppState) {
         .loading(tab.loading)
         .spinner_frame(state.spinner_frame)
         .history(tab.history.can_go_back(), tab.history.can_go_forward())
-        .bookmarked(state.bookmarks.contains(&tab.address));
+        .bookmarked(state.bookmarks.contains(&tab.address))
+        .theme(&state.theme);
 
     if let Some((cx, cy)) = address_bar.cursor_position(rows[1]) {
         frame.set_cursor_position((cx, cy));
@@ -2096,7 +2275,8 @@ pub fn view(frame: &mut Frame, state: &AppState) {
         frame.render_widget(
             OutlinePane::new(&layout.headings, tab.outline_selected)
                 .focused(state.mode == Mode::Normal && state.focus == FocusTarget::Outline)
-                .current_scroll_y(tab.scroll_y),
+                .current_scroll_y(tab.scroll_y)
+                .theme(&state.theme),
             cols[0],
         );
         cols[1]
@@ -2122,7 +2302,8 @@ pub fn view(frame: &mut Frame, state: &AppState) {
             .focused_link(tab.focused_link)
             .focused_field(tab.focused_field, editing_field)
             .hints(hints_slice, &state.link_hints.typed)
-            .search(&tab.search_matches, tab.active_search_match),
+            .search(&tab.search_matches, tab.active_search_match)
+            .theme(&state.theme),
         doc_area,
     );
 
@@ -2191,11 +2372,32 @@ pub fn view(frame: &mut Frame, state: &AppState) {
         };
 
         let modal = PickerModal::new(kind.label(), &state.picker.query, &items, state.picker.selected)
-            .empty_hint(empty_hint);
+            .empty_hint(empty_hint)
+            .theme(&state.theme);
         if let Some((cx, cy)) = modal.cursor_position(frame.area()) {
             frame.set_cursor_position((cx, cy));
         }
         frame.render_widget(modal, frame.area());
+    }
+
+    if let Mode::Help { scroll } = state.mode {
+        let extra: Vec<(&str, &str)> = state
+            .keybindings
+            .help_entries
+            .iter()
+            .map(|(k, d)| (k.as_str(), *d))
+            .collect();
+        frame.render_widget(
+            HelpModal::new(scroll, &state.theme).extra_bindings(&extra),
+            frame.area(),
+        );
+    }
+
+    if let Some(ref toast) = state.toast {
+        frame.render_widget(
+            Toast::new(&toast.message, toast.level, &state.theme),
+            frame.area(),
+        );
     }
 }
 
@@ -2586,5 +2788,53 @@ mod tests {
         let del_cmd = update(&mut state, del_msg);
         assert!(matches!(del_cmd, Some(Command::PersistHistory(_))));
         assert!(state.global_history.is_empty());
+    }
+
+    #[test]
+    fn help_modal_theme_cycling_toast_ttl_and_keybinding_overrides_work() {
+        let mut overrides = std::collections::HashMap::new();
+        overrides.insert('Z', BindableAction::CycleTheme);
+        let keybindings = ResolvedKeybindings {
+            overrides,
+            help_entries: vec![("Z".to_string(), BindableAction::CycleTheme.description())],
+        };
+
+        let mut state = AppState::with_runtime(
+            100,
+            24,
+            DEFAULT_SEARCH_ENGINE_TEMPLATE.to_string(),
+            BookmarkStore::new(),
+            GlobalHistoryStore::default(),
+            true,
+            ThemePreset::Default,
+            Theme::default(),
+            keybindings,
+        );
+
+        // Custom keybinding 'Z' cycles theme and creates a toast notification
+        let z_msg = map_key(&state, key(KeyCode::Char('Z')));
+        update(&mut state, z_msg);
+        assert_eq!(state.theme_preset, ThemePreset::Dark);
+        assert!(state.toast.is_some());
+
+        // Tick down toast until it expires cleanly
+        let ttl = state.toast.as_ref().unwrap().ttl_ticks;
+        for _ in 0..ttl {
+            update(&mut state, Message::Tick);
+        }
+        assert!(state.toast.is_none());
+
+        // Open Help modal via '?', scroll down, and close with Esc
+        let open_help = map_key(&state, key(KeyCode::Char('?')));
+        update(&mut state, open_help);
+        assert_eq!(state.mode, Mode::Help { scroll: 0 });
+
+        let down = map_key(&state, key(KeyCode::Char('j')));
+        update(&mut state, down);
+        assert_eq!(state.mode, Mode::Help { scroll: 1 });
+
+        let close = map_key(&state, key(KeyCode::Esc));
+        update(&mut state, close);
+        assert_eq!(state.mode, Mode::Normal);
     }
 }

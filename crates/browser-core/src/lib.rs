@@ -23,7 +23,7 @@ pub use forms::{
     Form, FormControlKind, FormField, FormMethod, FormSubmission, SelectOption, build_submission,
     encode_form_pairs, select_radio, toggle_checkbox,
 };
-pub use html::{ParseOptions, parse_html, parse_html_with_options};
+pub use html::{DEFAULT_MAX_BLOCKS, DEFAULT_MAX_DOM_DEPTH, ParseOptions, parse_html, parse_html_with_options};
 pub use http::{ContentType, FetchResponse, HttpClient, HttpConfig, LoadResult};
 pub use navigation::{
     DEFAULT_SEARCH_ENGINE_TEMPLATE, History, HistoryEntry, is_same_document_url,

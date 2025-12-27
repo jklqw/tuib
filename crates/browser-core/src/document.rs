@@ -205,7 +205,7 @@ impl Document {
                     fragment: Some("top".to_string()),
                 },
                 Block::Paragraph(vec![
-                    InlineSpan::plain("Phase 5C is active: "), InlineSpan::bold("persistent bookmarks & global history"), InlineSpan::plain(" stored as JSONL ("), InlineSpan::code("0600"), InlineSpan::plain(" permissions in "), InlineSpan::code("$XDG_DATA_HOME"), InlineSpan::plain(") with a live fuzzy-filter picker modal ("), InlineSpan::code("B"), InlineSpan::plain(" / "), InlineSpan::code("gh"), InlineSpan::plain(")."),
+                    InlineSpan::bold("v0.1.0 ready: "), InlineSpan::plain("layered TOML config ("), InlineSpan::code("$XDG_CONFIG_HOME/tui-browser/config.toml"), InlineSpan::plain("), role-based themes (press "), InlineSpan::code("T"), InlineSpan::plain(" to cycle), context-sensitive help overlay ("), InlineSpan::code("?"), InlineSpan::plain("), toast notifications, forms, cookies, LRU cache, Reader Mode, and bookmarks/history."),
                 ]),
                 Block::FormControl { field_id: 0 },
                 Block::FormControl { field_id: 1 },
@@ -283,7 +283,7 @@ impl Document {
                     content: "HTTP/File -> scraper DOM (+ Forms & Reader Mode) -> browser-core::Document IR -> LayoutCache(version, width) -> DocumentView -> ratatui Buffer".to_string(),
                 },
                 Block::Quote(vec![
-                    InlineSpan::plain("Next milestone (Phase 6): "), InlineSpan::italic("TOML configuration, role-based color themes, context-sensitive help overlay (?), toast notifications, and release packaging."),
+                    InlineSpan::plain("Tip: "), InlineSpan::italic("press '?' anytime for the full keybinding guide, 'T' to switch themes (Default / Dark / Light), or run --print-default-config to generate your config.toml."),
                 ]),
             ],
             links,

@@ -7,7 +7,7 @@ use ratatui::{
 };
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use crate::status_bar::SPINNER_FRAMES;
+use crate::{status_bar::SPINNER_FRAMES, theme::Theme};
 
 pub struct AddressBar<'a> {
     address: &'a str,
@@ -18,6 +18,7 @@ pub struct AddressBar<'a> {
     can_back: bool,
     can_forward: bool,
     bookmarked: bool,
+    theme: Option<&'a Theme>,
 }
 
 impl<'a> AddressBar<'a> {
@@ -31,6 +32,7 @@ impl<'a> AddressBar<'a> {
             can_back: false,
             can_forward: false,
             bookmarked: false,
+            theme: None,
         }
     }
 
@@ -58,6 +60,11 @@ impl<'a> AddressBar<'a> {
 
     pub fn bookmarked(mut self, bookmarked: bool) -> Self {
         self.bookmarked = bookmarked;
+        self
+    }
+
+    pub fn theme(mut self, theme: &'a Theme) -> Self {
+        self.theme = Some(theme);
         self
     }
 
@@ -102,21 +109,23 @@ impl<'a> AddressBar<'a> {
 
 impl Widget for AddressBar<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
+        let default_theme = Theme::default();
+        let theme = self.theme.unwrap_or(&default_theme);
         let border_style = if self.editing {
-            Style::default().fg(Color::Green)
+            Style::default().fg(theme.success)
         } else if self.loading {
-            Style::default().fg(Color::Yellow)
+            Style::default().fg(theme.warning)
         } else {
-            Style::default().fg(Color::DarkGray)
+            Style::default().fg(theme.border)
         };
 
         let back_style = if self.can_back {
-            Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)
+            Style::default().fg(theme.accent).add_modifier(Modifier::BOLD)
         } else {
             Style::default().fg(Color::DarkGray)
         };
         let fwd_style = if self.can_forward {
-            Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)
+            Style::default().fg(theme.accent).add_modifier(Modifier::BOLD)
         } else {
             Style::default().fg(Color::DarkGray)
         };

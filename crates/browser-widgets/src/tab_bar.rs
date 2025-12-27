@@ -7,7 +7,7 @@ use ratatui::{
 };
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use crate::status_bar::SPINNER_FRAMES;
+use crate::{status_bar::SPINNER_FRAMES, theme::Theme};
 
 /// Lightweight descriptor passed to [`TabBar`] for rendering each open tab.
 #[derive(Debug, Clone)]
@@ -24,6 +24,7 @@ pub struct TabBar<'a> {
     active: usize,
     spinner_frame: usize,
     outline_open: bool,
+    theme: Option<&'a Theme>,
 }
 
 impl<'a> TabBar<'a> {
@@ -33,6 +34,7 @@ impl<'a> TabBar<'a> {
             active,
             spinner_frame: 0,
             outline_open: false,
+            theme: None,
         }
     }
 
@@ -45,6 +47,11 @@ impl<'a> TabBar<'a> {
         self.outline_open = open;
         self
     }
+
+    pub fn theme(mut self, theme: &'a Theme) -> Self {
+        self.theme = Some(theme);
+        self
+    }
 }
 
 impl Widget for TabBar<'_> {
@@ -52,6 +59,8 @@ impl Widget for TabBar<'_> {
         if area.width == 0 || area.height == 0 || self.tabs.is_empty() {
             return;
         }
+        let default_theme = Theme::default();
+        let theme = self.theme.unwrap_or(&default_theme);
 
         let max_width = area.width as usize;
         let active = self.active.min(self.tabs.len() - 1);
@@ -127,11 +136,11 @@ impl Widget for TabBar<'_> {
             }
             let style = if idx == active {
                 Style::default()
-                    .fg(Color::Black)
-                    .bg(Color::Cyan)
+                    .fg(theme.accent_fg)
+                    .bg(theme.accent)
                     .add_modifier(Modifier::BOLD)
             } else {
-                Style::default().fg(Color::Gray)
+                Style::default().fg(theme.muted)
             };
             spans.push(Span::styled(label.clone(), style));
         }

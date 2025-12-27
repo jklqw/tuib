@@ -7,6 +7,8 @@ use ratatui::{
 };
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
+use crate::theme::Theme;
+
 #[derive(Debug, Clone)]
 pub struct PickerItem<'a> {
     pub title: &'a str,
@@ -21,6 +23,7 @@ pub struct PickerModal<'a> {
     items: &'a [PickerItem<'a>],
     selected: usize,
     empty_hint: &'a str,
+    theme: Option<&'a Theme>,
 }
 
 impl<'a> PickerModal<'a> {
@@ -36,11 +39,17 @@ impl<'a> PickerModal<'a> {
             items,
             selected,
             empty_hint: "No matching entries",
+            theme: None,
         }
     }
 
     pub fn empty_hint(mut self, hint: &'a str) -> Self {
         self.empty_hint = hint;
+        self
+    }
+
+    pub fn theme(mut self, theme: &'a Theme) -> Self {
+        self.theme = Some(theme);
         self
     }
 
@@ -88,10 +97,12 @@ impl Widget for PickerModal<'_> {
         }
 
         Clear.render(modal, buf);
+        let default_theme = Theme::default();
+        let theme = self.theme.unwrap_or(&default_theme);
 
         let block = Block::default()
             .borders(Borders::ALL)
-            .border_style(Style::default().fg(Color::Cyan))
+            .border_style(Style::default().fg(theme.border_active))
             .title(format!(" {} ({}) ", self.title, self.items.len()));
         let inner = block.inner(modal);
         block.render(modal, buf);
@@ -192,18 +203,18 @@ impl Widget for PickerModal<'_> {
 
                 let (title_style, url_style, meta_style) = if is_sel {
                     let s = Style::default()
-                        .fg(Color::Black)
-                        .bg(Color::Cyan)
+                        .fg(theme.accent_fg)
+                        .bg(theme.accent)
                         .add_modifier(Modifier::BOLD);
-                    let u = Style::default().fg(Color::Black).bg(Color::Cyan);
+                    let u = Style::default().fg(theme.accent_fg).bg(theme.accent);
                     (s, u, u)
                 } else {
                     (
                         Style::default()
-                            .fg(Color::White)
+                            .fg(theme.fg)
                             .add_modifier(Modifier::BOLD),
-                        Style::default().fg(Color::LightBlue),
-                        Style::default().fg(Color::DarkGray),
+                        Style::default().fg(theme.link),
+                        Style::default().fg(theme.muted),
                     )
                 };
 

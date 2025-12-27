@@ -219,7 +219,7 @@ fn survives_deeply_nested_dom_without_stack_overflow() {
     }
     html.push_str("</body></html>");
 
-    let doc = parse_html_with_options(&html, None, ParseOptions { max_depth: 64, reader_pruning: false });
+    let doc = parse_html_with_options(&html, None, ParseOptions { max_depth: 64, max_blocks: 500, reader_pruning: false });
     assert_eq!(doc.title, "Untitled");
 }
 
@@ -374,4 +374,32 @@ fn parses_and_serializes_get_and_post_html_forms() {
         post_sub.body.as_deref(),
         Some("csrf=abc987&username=sorena&password=hunter2&remember=1&theme=light&region=eu&go=signin")
     );
+}
+
+
+#[test]
+fn caps_enormous_documents_and_strips_advanced_terminal_injections() {
+    let mut huge = String::from("<!DOCTYPE html><html><head><title>Spec\x1bP123\x1b\\</title></head><body>");
+    for i in 0..300 {
+        huge.push_str(&format!("<p>Paragraph {i} \u{202e}spoof \u{009b}31mred</p>"));
+    }
+    huge.push_str("</body></html>");
+
+    let doc = parse_html_with_options(
+        &huge,
+        None,
+        ParseOptions {
+            max_depth: 64,
+            max_blocks: 50,
+            reader_pruning: false,
+        },
+    );
+    assert_eq!(doc.title, "Spec");
+    // 50 blocks + 1 truncation notice quote block
+    assert_eq!(doc.blocks.len(), 51);
+    let summary = doc.debug_summary();
+    assert!(summary.contains("Document truncated at block limit"));
+    assert!(!summary.contains('\x1b'));
+    assert!(!summary.contains('\u{009b}'));
+    assert!(!summary.contains('\u{202e}'));
 }

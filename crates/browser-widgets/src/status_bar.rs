@@ -201,7 +201,7 @@ impl Widget for StatusBar<'_> {
                 }
             }
             meta.push(format!("{} links", self.link_count));
-            meta.push("m/B bkmk | gh hist | i forms | b outline | q quit".to_string());
+            meta.push("? help | T theme | B bkmk | gh hist | q quit".to_string());
 
             spans.push(Span::styled(
                 format!("  [{}]", meta.join(" | ")),

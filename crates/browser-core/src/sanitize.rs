@@ -1,5 +1,6 @@
-/// Strips ANSI CSI/OSC escape sequences and C0/C1 control characters from
-/// untrusted web text so remote content can never manipulate terminal state.
+/// Strips ANSI escape sequences (CSI, OSC, DCS, APC, PM, SOS), C0/C1 control
+/// characters, and Unicode BiDi spoofing overrides from untrusted web text so
+/// remote content can never manipulate terminal state or spoof URLs.
 /// Preserves `\n` (for preformatted blocks) and normalizes `\t` to spaces.
 pub fn sanitize_terminal_text(input: &str) -> String {
     sanitize_impl(input, true)
@@ -9,6 +10,29 @@ pub fn sanitize_terminal_text(input: &str) -> String {
 /// so inline spans can never contain raw line breaks.
 pub fn sanitize_inline_text(input: &str) -> String {
     sanitize_impl(input, false)
+}
+
+fn is_bidi_spoof_char(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{202a}'..='\u{202e}' // LRE, RLE, PDF, LRO, RLO
+            | '\u{2066}'..='\u{2069}' // LRI, RLI, FSI, PDI
+            | '\u{200e}'
+            | '\u{200f}'
+            | '\u{061c}'
+    )
+}
+
+fn consume_st_terminated(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) {
+    while let Some(c) = chars.next() {
+        if c == '\x07' || c == '\u{009c}' {
+            break;
+        }
+        if c == '\x1b' && chars.peek() == Some(&'\\') {
+            chars.next();
+            break;
+        }
+    }
 }
 
 fn sanitize_impl(input: &str, preserve_newlines: bool) -> String {
@@ -27,18 +51,10 @@ fn sanitize_impl(input: &str, preserve_newlines: bool) -> String {
                         }
                     }
                 }
-                // OSC sequence: ESC ] ... (BEL | ST)
-                Some(']') => {
+                // OSC, DCS, SOS, PM, APC sequences: terminated by BEL or ST (ESC \)
+                Some(']') | Some('P') | Some('X') | Some('^') | Some('_') => {
                     chars.next();
-                    while let Some(c) = chars.next() {
-                        if c == '\x07' {
-                            break;
-                        }
-                        if c == '\x1b' && chars.peek() == Some(&'\\') {
-                            chars.next();
-                            break;
-                        }
-                    }
+                    consume_st_terminated(&mut chars);
                 }
                 // Single-char escape sequence (e.g., ESC c, ESC 7, ESC 8)
                 Some(_) => {
@@ -56,6 +72,19 @@ fn sanitize_impl(input: &str, preserve_newlines: bool) -> String {
                     break;
                 }
             }
+            continue;
+        }
+
+        // Handle 8-bit C1 DCS (0x90), SOS (0x98), OSC (0x9D), PM (0x9E), APC (0x9F)
+        if matches!(
+            ch,
+            '\u{0090}' | '\u{0098}' | '\u{009d}' | '\u{009e}' | '\u{009f}'
+        ) {
+            consume_st_terminated(&mut chars);
+            continue;
+        }
+
+        if is_bidi_spoof_char(ch) {
             continue;
         }
 
@@ -97,9 +126,15 @@ mod tests {
     }
 
     #[test]
-    fn strips_c1_csi_and_st_terminated_osc() {
-        let dirty = "safe \u{009b}2Jtext \x1b]52;c;ZGF0YQ==\x1b\\ok";
-        assert_eq!(sanitize_terminal_text(dirty), "safe text ok");
+    fn strips_c1_csi_dcs_apc_and_st_terminated_osc() {
+        let dirty = "safe \u{009b}2Jtext \x1b]52;c;ZGF0YQ==\x1b\\ok \x1bP+q544e\x1b\\end \x1b_G=1\x1b\\!";
+        assert_eq!(sanitize_terminal_text(dirty), "safe text ok end !");
+    }
+
+    #[test]
+    fn strips_bidi_spoofing_overrides() {
+        let spoofed = "https://safe.example/\u{202e}gnp.exe";
+        assert_eq!(sanitize_inline_text(spoofed), "https://safe.example/gnp.exe");
     }
 
     #[test]

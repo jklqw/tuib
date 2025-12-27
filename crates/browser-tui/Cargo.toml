@@ -3,6 +3,7 @@ name = "browser-tui"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+description.workspace = true
 
 [[bin]]
 name = "tui-browser"
@@ -16,6 +17,8 @@ crossterm.workspace = true
 tokio.workspace = true
 futures.workspace = true
 clap.workspace = true
+serde.workspace = true
+toml.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 dirs.workspace = true

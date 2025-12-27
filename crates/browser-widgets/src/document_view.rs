@@ -11,6 +11,7 @@ use crate::{
     hints::LinkHint,
     layout::{DocumentLayout, VirtualSpan},
     search::SearchMatch,
+    theme::Theme,
 };
 
 /// Scrollable document viewport backed by pre-wrapped [`DocumentLayout`] rows,
@@ -29,6 +30,7 @@ pub struct DocumentView<'a> {
     hint_typed: &'a str,
     search_matches: &'a [SearchMatch],
     active_search_match: Option<usize>,
+    theme: Option<&'a Theme>,
 }
 
 impl<'a> DocumentView<'a> {
@@ -47,6 +49,7 @@ impl<'a> DocumentView<'a> {
             hint_typed: "",
             search_matches: &[],
             active_search_match: None,
+            theme: None,
         }
     }
 
@@ -88,14 +91,21 @@ impl<'a> DocumentView<'a> {
         self.active_search_match = active_match;
         self
     }
+
+    pub fn theme(mut self, theme: &'a Theme) -> Self {
+        self.theme = Some(theme);
+        self
+    }
 }
 
 impl Widget for DocumentView<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
+        let default_theme = Theme::default();
+        let theme = self.theme.unwrap_or(&default_theme);
         let border_style = if self.focused {
-            Style::default().fg(Color::Cyan)
+            Style::default().fg(theme.border_active)
         } else {
-            Style::default().fg(Color::DarkGray)
+            Style::default().fg(theme.border)
         };
 
         let title = if self.reader_mode {
@@ -141,9 +151,9 @@ impl Widget for DocumentView<'_> {
             if focused_field_row == Some(abs_row) {
                 let marker = if self.editing_field { "✎" } else { "▸" };
                 let marker_color = if self.editing_field {
-                    Color::Green
+                    theme.success
                 } else {
-                    Color::Cyan
+                    theme.accent
                 };
                 if let Some(cell) = buf.cell_mut((inner.x, y)) {
                     cell.set_symbol(marker).set_style(
@@ -171,6 +181,7 @@ impl Widget for DocumentView<'_> {
                 self.scroll_x,
                 self.search_matches,
                 self.active_search_match,
+                theme,
             );
         }
 
@@ -183,11 +194,12 @@ impl Widget for DocumentView<'_> {
                 self.scroll_x,
                 self.hints,
                 self.hint_typed,
+                theme,
             );
         }
 
         if total_lines > visible_rows && area.width >= 2 && area.height >= 3 {
-            render_border_scrollbar(area, buf, self.scroll_y, total_lines, visible_rows);
+            render_border_scrollbar(area, buf, self.scroll_y, total_lines, visible_rows, theme);
         }
     }
 }
@@ -200,14 +212,15 @@ fn render_search_highlights(
     scroll_x: usize,
     matches: &[SearchMatch],
     active_match: Option<usize>,
+    theme: &Theme,
 ) {
     let visible_end = scroll_y.saturating_add(inner.height as usize);
     let inactive_style = Style::default()
         .fg(Color::Black)
-        .bg(Color::Yellow);
+        .bg(theme.search_bg);
     let active_style = Style::default()
         .fg(Color::White)
-        .bg(Color::Magenta)
+        .bg(theme.search_active_bg)
         .add_modifier(Modifier::BOLD);
 
     for (idx, hit) in matches.iter().enumerate() {
@@ -251,17 +264,18 @@ fn render_hint_overlays(
     scroll_x: usize,
     hints: &[LinkHint],
     typed: &str,
+    theme: &Theme,
 ) {
     let visible_end = scroll_y.saturating_add(inner.height as usize);
     let badge_style = Style::default()
-        .fg(Color::Black)
-        .bg(Color::Yellow)
+        .fg(theme.hint_fg)
+        .bg(theme.hint_bg)
         .add_modifier(Modifier::BOLD);
     let matched_style = Style::default()
-        .fg(Color::DarkGray)
-        .bg(Color::Yellow)
+        .fg(theme.muted)
+        .bg(theme.hint_bg)
         .add_modifier(Modifier::BOLD);
-    let bracket_style = Style::default().fg(Color::Black).bg(Color::Yellow);
+    let bracket_style = Style::default().fg(theme.hint_fg).bg(theme.hint_bg);
 
     for hint in hints {
         if !hint.label.starts_with(typed) {
@@ -327,6 +341,7 @@ fn render_border_scrollbar(
     scroll_y: usize,
     total_lines: usize,
     visible_rows: usize,
+    theme: &Theme,
 ) {
     let track_height = area.height.saturating_sub(2) as usize;
     if track_height == 0 {
@@ -350,10 +365,10 @@ fn render_border_scrollbar(
         if let Some(cell) = buf.cell_mut((x, y)) {
             if is_thumb {
                 cell.set_symbol("┃")
-                    .set_style(Style::default().fg(Color::Cyan));
+                    .set_style(Style::default().fg(theme.accent));
             } else {
                 cell.set_symbol("│")
-                    .set_style(Style::default().fg(Color::DarkGray));
+                    .set_style(Style::default().fg(theme.border));
             }
         }
     }

@@ -1,6 +1,6 @@
 use browser_core::{Document, History};
 use browser_widgets::{
-    DocumentLayout, LayoutCache, SearchMatch, TabItem, find_matches, first_match_from_row,
+    DocumentLayout, LayoutCache, SearchMatch, TabItem, Theme, find_matches, first_match_from_row,
 };
 use url::Url;
 
@@ -114,6 +114,15 @@ impl Tab {
     }
 
     pub fn ensure_layout(&mut self, viewport_width: u16) -> &DocumentLayout {
+        self.ensure_layout_with_theme(viewport_width, 0, &Theme::default())
+    }
+
+    pub fn ensure_layout_with_theme(
+        &mut self,
+        viewport_width: u16,
+        theme_version: u64,
+        theme: &Theme,
+    ) -> &DocumentLayout {
         let doc = if self.reader_mode
             && let Some(ref reader_doc) = self.reader_document
         {
@@ -122,7 +131,7 @@ impl Tab {
             &self.full_document
         };
         self.layout_cache
-            .get_or_update(self.doc_version, viewport_width, doc)
+            .get_or_update_with_theme(self.doc_version, viewport_width, theme_version, doc, theme)
     }
 
     pub fn current_layout(&self) -> &DocumentLayout {

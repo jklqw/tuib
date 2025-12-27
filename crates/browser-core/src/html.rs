@@ -11,10 +11,12 @@ use crate::{
 };
 
 pub const DEFAULT_MAX_DOM_DEPTH: usize = 128;
+pub const DEFAULT_MAX_BLOCKS: usize = 5_000;
 
 #[derive(Debug, Clone, Copy)]
 pub struct ParseOptions {
     pub max_depth: usize,
+    pub max_blocks: usize,
     pub reader_pruning: bool,
 }
 
@@ -22,6 +24,7 @@ impl Default for ParseOptions {
     fn default() -> Self {
         Self {
             max_depth: DEFAULT_MAX_DOM_DEPTH,
+            max_blocks: DEFAULT_MAX_BLOCKS,
             reader_pruning: false,
         }
     }
@@ -66,6 +69,8 @@ pub(crate) fn parse_subtree(
         page_url: page_url.cloned(),
         base_url,
         max_depth: options.max_depth,
+        max_blocks: options.max_blocks,
+        truncated: false,
         reader_pruning: options.reader_pruning,
         blocks: Vec::new(),
         links: Vec::new(),
@@ -81,6 +86,11 @@ pub(crate) fn parse_subtree(
 
     parser.walk_element(root, InlineCtx::default(), 0);
     parser.flush_paragraph();
+    if parser.truncated {
+        parser.blocks.push(Block::Quote(vec![InlineSpan::plain(
+            "[Document truncated at block limit to keep terminal rendering responsive]",
+        )]));
+    }
 
     Document {
         url: page_url.cloned(),
@@ -239,6 +249,8 @@ struct DomWalker {
     page_url: Option<Url>,
     base_url: Option<Url>,
     max_depth: usize,
+    max_blocks: usize,
+    truncated: bool,
     reader_pruning: bool,
     blocks: Vec<Block>,
     links: Vec<Link>,
@@ -253,10 +265,21 @@ struct DomWalker {
 }
 
 impl DomWalker {
+    fn at_block_limit(&mut self) -> bool {
+        if self.blocks.len() >= self.max_blocks {
+            self.truncated = true;
+            true
+        } else {
+            false
+        }
+    }
+
     fn flush_paragraph(&mut self) {
         if !self.inline.is_empty() {
             let spans = self.inline.take();
-            self.blocks.push(Block::Paragraph(spans));
+            if !self.at_block_limit() {
+                self.blocks.push(Block::Paragraph(spans));
+            }
         }
     }
 
@@ -379,7 +402,7 @@ impl DomWalker {
     }
 
     fn walk_element(&mut self, el: ElementRef<'_>, ctx: InlineCtx, depth: usize) {
-        if depth > self.max_depth {
+        if depth > self.max_depth || self.at_block_limit() {
             return;
         }
         if self.should_skip(el, depth) {
