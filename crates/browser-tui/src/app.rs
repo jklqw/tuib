@@ -1480,6 +1480,9 @@ fn map_document_key(state: &AppState, key: KeyEvent) -> Message {
             KeyCode::Char('l') => Message::OpenAddressBar,
             KeyCode::Char('o') => Message::TogglePaneFocus,
             KeyCode::Char('w') => Message::CloseTab,
+            KeyCode::Char('n') => Message::FocusNextField,
+            KeyCode::Char('p') => Message::FocusPrevField,
+            KeyCode::Char('h') => Message::OpenPicker(PickerKind::History),
             _ => Message::Noop,
         };
     }
@@ -1506,6 +1509,7 @@ fn map_document_key(state: &AppState, key: KeyEvent) -> Message {
             KeyCode::Char('c') => Message::ClearCache,
             KeyCode::Char('C') => Message::ClearCookies,
             KeyCode::Char('h') => Message::OpenPicker(PickerKind::History),
+            KeyCode::Char('s') => Message::ExportPlainText,
             KeyCode::Char('V') => Message::AutoVerifyCdp { visible: false },
             KeyCode::Char('y') => Message::YankNearestCodeBlock,
             KeyCode::Char('v') => Message::EnterVisualSelect,
@@ -1513,8 +1517,20 @@ fn map_document_key(state: &AppState, key: KeyEvent) -> Message {
         };
     }
 
+    if let KeyCode::Char(c) = key.code
+        && let Some(&action) = state.keybindings.overrides.get(&c)
+    {
+        return action_to_message(action);
+    }
+
     match key.code {
         KeyCode::Char('q') => Message::Quit,
+        KeyCode::Char('?') => Message::OpenHelp,
+        KeyCode::Char('T') => Message::CycleTheme,
+        KeyCode::Char('S') => Message::ExportMarkdown,
+        KeyCode::Char('D') => Message::DownloadTarget,
+        KeyCode::Char('B') => Message::OpenPicker(PickerKind::Bookmarks),
+        KeyCode::Char('m') => Message::ToggleBookmark,
         KeyCode::Char('j') | KeyCode::Down => Message::ScrollDown(1),
         KeyCode::Char('k') | KeyCode::Up => Message::ScrollUp(1),
         KeyCode::PageDown | KeyCode::Char(' ') => Message::ScrollDown(state.full_page()),

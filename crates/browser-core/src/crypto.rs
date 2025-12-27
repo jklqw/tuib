@@ -1,6 +1,6 @@
 use std::{
     fs::{self, OpenOptions},
-    io::{Read, Write},
+    io::Write,
     path::Path,
     sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
@@ -153,10 +153,13 @@ fn ct_eq(a: &[u8], b: &[u8]) -> bool {
 
 fn fill_random_bytes(dest: &mut [u8]) {
     #[cfg(unix)]
-    if let Ok(mut f) = fs::File::open("/dev/urandom")
-        && f.read_exact(dest).is_ok()
     {
-        return;
+        use std::io::Read;
+        if let Ok(mut f) = fs::File::open("/dev/urandom")
+            && f.read_exact(dest).is_ok()
+        {
+            return;
+        }
     }
     // Portable fallback mixing wall-clock nanos, process ID, and monotonic counter via SHA-256.
     let nanos = SystemTime::now()

@@ -126,7 +126,7 @@ async fn spawn_test_server() -> (Url, Arc<AtomicUsize>) {
                             .any(|h| h.starts_with("cookie:") && h.contains("cf_clearance=verified_tok"));
                         let has_browser_ua = headers_lower
                             .iter()
-                            .any(|h| h.starts_with("user-agent:") && h.contains("Firefox/135.0"));
+                            .any(|h| h.starts_with("user-agent:") && h.contains("firefox/135.0"));
                         if has_clearance && has_browser_ua {
                             let html = "<html><head><title>Verified Access</title></head><body><h1>Passed Cloudflare</h1></body></html>";
                             format!(
