@@ -19,11 +19,12 @@ use crate::{
     document::Document,
     error::CoreError,
     export::{safe_download_filename, unique_output_path},
+    feed::{looks_like_feed, parse_feed},
     forms::{FormMethod, FormSubmission},
     html::parse_html,
 };
 
-pub const DEFAULT_USER_AGENT: &str = "tui-browser/0.1 (minimal terminal browser)";
+pub const DEFAULT_USER_AGENT: &str = "tui-browser/1.0 (minimal terminal browser)";
 pub const DEFAULT_MAX_RESPONSE_BYTES: usize = 5 * 1024 * 1024; // 5 MiB
 pub const DEFAULT_MAX_DOWNLOAD_BYTES: usize = 50 * 1024 * 1024; // 50 MiB
 
@@ -58,6 +59,7 @@ impl Default for HttpConfig {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ContentType {
     Html,
+    Feed,
     PlainText(String),
     Json,
     Binary(String),
@@ -84,15 +86,22 @@ impl ContentType {
 
         let kind = match media_type.as_deref() {
             Some("text/html") | Some("application/xhtml+xml") => ContentType::Html,
+            Some("application/rss+xml") | Some("application/atom+xml") => ContentType::Feed,
             Some("application/json") => ContentType::Json,
             Some(m) if m.ends_with("+json") => ContentType::Json,
             Some(m)
-                if m.starts_with("text/")
-                    || m == "application/xml"
+                if m == "application/xml"
+                    || m == "text/xml"
                     || m.ends_with("+xml") =>
             {
-                ContentType::PlainText(m.to_string())
+                let sample_text = String::from_utf8_lossy(&sample[..sample.len().min(1024)]);
+                if looks_like_feed(&sample_text) {
+                    ContentType::Feed
+                } else {
+                    ContentType::PlainText(m.to_string())
+                }
             }
+            Some(m) if m.starts_with("text/") => ContentType::PlainText(m.to_string()),
             Some("") | None => sniff_content_type(sample),
             Some(other) => ContentType::Binary(other.to_string()),
         };
@@ -109,8 +118,17 @@ impl ContentType {
 
         match ext.as_deref() {
             Some("html") | Some("htm") | Some("xhtml") => ContentType::Html,
+            Some("rss") | Some("atom") => ContentType::Feed,
+            Some("xml") => {
+                let sample_text = String::from_utf8_lossy(&sample[..sample.len().min(1024)]);
+                if looks_like_feed(&sample_text) {
+                    ContentType::Feed
+                } else {
+                    ContentType::PlainText("application/xml".to_string())
+                }
+            }
             Some("json") => ContentType::Json,
-            Some("txt") | Some("md") | Some("rs") | Some("toml") | Some("xml") | Some("csv") => {
+            Some("txt") | Some("md") | Some("rs") | Some("toml") | Some("csv") => {
                 ContentType::PlainText("text/plain".to_string())
             }
             Some("png") | Some("jpg") | Some("jpeg") | Some("gif") | Some("webp") | Some("pdf")
@@ -145,6 +163,8 @@ fn sniff_content_type(sample: &[u8]) -> ContentType {
         || lower.starts_with("<p>")
     {
         ContentType::Html
+    } else if looks_like_feed(&lower) {
+        ContentType::Feed
     } else if lower.starts_with('{') || lower.starts_with('[') {
         ContentType::Json
     } else {
@@ -191,6 +211,10 @@ impl FetchResponse {
             ContentType::Html => {
                 let text = self.decode_text();
                 Ok(parse_html(&text, Some(&self.final_url)))
+            }
+            ContentType::Feed => {
+                let text = self.decode_text();
+                Ok(parse_feed(&text, Some(&self.final_url)))
             }
             ContentType::PlainText(_) => {
                 let text = self.decode_text();
@@ -477,7 +501,7 @@ impl HttpClient {
                     .post(submission.url.as_str())
                     .header(
                         reqwest::header::ACCEPT,
-                        "text/html,application/xhtml+xml,text/plain;q=0.9,application/json;q=0.8,*/*;q=0.1",
+                        "text/html,application/xhtml+xml,application/atom+xml;q=0.9,application/rss+xml;q=0.9,text/plain;q=0.8,application/json;q=0.8,*/*;q=0.1",
                     )
                     .header(
                         reqwest::header::CONTENT_TYPE,
@@ -523,7 +547,7 @@ impl HttpClient {
 
         let mut req = self.client.get(url.as_str()).header(
             reqwest::header::ACCEPT,
-            "text/html,application/xhtml+xml,text/plain;q=0.9,application/json;q=0.8,*/*;q=0.1",
+            "text/html,application/xhtml+xml,application/atom+xml;q=0.9,application/rss+xml;q=0.9,text/plain;q=0.8,application/json;q=0.8,*/*;q=0.1",
         );
 
         if let Some((_, ref etag, ref last_modified)) = validators {

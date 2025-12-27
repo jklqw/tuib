@@ -6,6 +6,7 @@ use crate::{
     forms::{Form, FormControlKind, FormField, FormMethod},
     reader::extract_reader_document,
     sanitize::sanitize_terminal_text,
+    storage::{Bookmark, GlobalHistoryEntry},
 };
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -205,7 +206,7 @@ impl Document {
                     fragment: Some("top".to_string()),
                 },
                 Block::Paragraph(vec![
-                    InlineSpan::bold("v0.2.0 ready (Phase 7): "), InlineSpan::plain("mouse click/scroll support, persistent "), InlineSpan::code("session.json"), InlineSpan::plain(" restore, Markdown/text export ("), InlineSpan::code("S"), InlineSpan::plain(" / "), InlineSpan::code("gs"), InlineSpan::plain("), streaming downloads ("), InlineSpan::code("D"), InlineSpan::plain("), and unified role-based theming across every widget."),
+                    InlineSpan::bold("v1.0.0 ready: "), InlineSpan::plain("minimal three-crate TUI browser with HTML5/forms, RSS/Atom feeds, Reader Mode ("), InlineSpan::code("R"), InlineSpan::plain("), View Source ("), InlineSpan::code("v"), InlineSpan::plain("), tabs, outline pane, mouse support, cookies/LRU cache, bookmarks/history, Markdown export, and themes."),
                 ]),
                 Block::FormControl { field_id: 0 },
                 Block::FormControl { field_id: 1 },
@@ -227,6 +228,12 @@ impl Document {
                     InlineSpan::link("Jump to Controls (#controls)", 3),
                     InlineSpan::plain(" · "),
                     InlineSpan::link("Jump to Architecture (#architecture)", 4),
+                    InlineSpan::plain(" · Built-ins: "),
+                    InlineSpan::code("about:bookmarks"),
+                    InlineSpan::plain(", "),
+                    InlineSpan::code("about:history"),
+                    InlineSpan::plain(", "),
+                    InlineSpan::code("about:about"),
                 ]),
                 Block::Rule,
                 Block::Heading {
@@ -330,6 +337,195 @@ impl Document {
     pub fn to_reader_mode(&self) -> Option<Document> {
         let html = self.source_html.as_deref()?;
         Some(extract_reader_document(html, self.url.as_ref()))
+    }
+
+    /// Produces a read-only sanitized View Source [`Document`] when raw HTML/XML source is retained.
+    pub fn to_source_document(&self) -> Option<Document> {
+        let raw = self.source_html.as_deref()?;
+        let sanitized = sanitize_terminal_text(raw);
+        let lang = if raw.trim_start().starts_with("<?xml") {
+            "xml"
+        } else {
+            "html"
+        };
+        Some(Self {
+            url: self.url.clone(),
+            title: format!("Source: {}", self.title),
+            blocks: vec![Block::CodeBlock {
+                lang: Some(lang.to_string()),
+                content: sanitized,
+            }],
+            links: Vec::new(),
+            headings: Vec::new(),
+            anchors: Vec::new(),
+            forms: Vec::new(),
+            form_fields: Vec::new(),
+            source_html: None,
+        })
+    }
+
+    /// Built-in `about:about` index page linking to internal browser pages.
+    pub fn about_index() -> Self {
+        let targets = [
+            ("about:start", "Start Page — quick search, demo links & controls"),
+            ("about:bookmarks", "Bookmarks — saved bookmarks as clickable links"),
+            ("about:history", "Global History — recent visits with hit counts"),
+        ];
+        let mut links = Vec::new();
+        let mut items = Vec::new();
+        for (id, (uri, desc)) in targets.iter().enumerate() {
+            links.push(Link {
+                id,
+                href: Url::parse(uri).expect("static about url"),
+                text: (*uri).to_string(),
+            });
+            items.push(vec![
+                InlineSpan::link(*uri, id),
+                InlineSpan::plain(format!(" — {desc}")),
+            ]);
+        }
+        Self {
+            url: Some(Url::parse("about:about").expect("static url")),
+            title: "About tui-browser".to_string(),
+            blocks: vec![
+                Block::Heading {
+                    level: 1,
+                    spans: vec![InlineSpan::plain("tui-browser v1.0.0")],
+                    fragment: Some("top".to_string()),
+                },
+                Block::Paragraph(vec![InlineSpan::plain(
+                    "Built-in internal pages available offline anytime:",
+                )]),
+                Block::List {
+                    ordered: false,
+                    items,
+                },
+            ],
+            links,
+            headings: vec![Heading {
+                level: 1,
+                text: "tui-browser v1.0.0".to_string(),
+                block_index: 0,
+                fragment: Some("top".to_string()),
+            }],
+            anchors: vec![Anchor {
+                id: "top".to_string(),
+                block_index: 0,
+            }],
+            forms: Vec::new(),
+            form_fields: Vec::new(),
+            source_html: None,
+        }
+    }
+
+    /// Built-in `about:bookmarks` page rendering saved bookmarks as clickable links.
+    pub fn about_bookmarks(bookmarks: &[Bookmark]) -> Self {
+        let mut links = Vec::new();
+        let mut items = Vec::new();
+        for bm in bookmarks {
+            if let Ok(href) = Url::parse(&bm.url) {
+                let id = links.len();
+                links.push(Link {
+                    id,
+                    href,
+                    text: bm.title.clone(),
+                });
+                items.push(vec![
+                    InlineSpan::link(bm.title.clone(), id),
+                    InlineSpan::plain(" — "),
+                    InlineSpan::code(bm.url.clone()),
+                ]);
+            }
+        }
+        let mut blocks = vec![Block::Heading {
+            level: 1,
+            spans: vec![InlineSpan::plain(format!("Bookmarks ({})", items.len()))],
+            fragment: Some("top".to_string()),
+        }];
+        if items.is_empty() {
+            blocks.push(Block::Paragraph(vec![InlineSpan::italic(
+                "No bookmarks saved yet. Press 'm' on any page to bookmark it.",
+            )]));
+        } else {
+            blocks.push(Block::List {
+                ordered: false,
+                items,
+            });
+        }
+        Self {
+            url: Some(Url::parse("about:bookmarks").expect("static url")),
+            title: "Bookmarks".to_string(),
+            blocks,
+            links,
+            headings: vec![Heading {
+                level: 1,
+                text: "Bookmarks".to_string(),
+                block_index: 0,
+                fragment: Some("top".to_string()),
+            }],
+            anchors: vec![Anchor {
+                id: "top".to_string(),
+                block_index: 0,
+            }],
+            forms: Vec::new(),
+            form_fields: Vec::new(),
+            source_html: None,
+        }
+    }
+
+    /// Built-in `about:history` page rendering global browsing history as clickable links.
+    pub fn about_history(entries: &[GlobalHistoryEntry]) -> Self {
+        let mut links = Vec::new();
+        let mut items = Vec::new();
+        for entry in entries.iter().take(200) {
+            if let Ok(href) = Url::parse(&entry.url) {
+                let id = links.len();
+                links.push(Link {
+                    id,
+                    href,
+                    text: entry.title.clone(),
+                });
+                items.push(vec![
+                    InlineSpan::link(entry.title.clone(), id),
+                    InlineSpan::plain(format!(" ({}x) — ", entry.visit_count)),
+                    InlineSpan::code(entry.url.clone()),
+                ]);
+            }
+        }
+        let mut blocks = vec![Block::Heading {
+            level: 1,
+            spans: vec![InlineSpan::plain(format!("Global History ({})", entries.len()))],
+            fragment: Some("top".to_string()),
+        }];
+        if items.is_empty() {
+            blocks.push(Block::Paragraph(vec![InlineSpan::italic(
+                "No browsing history recorded yet.",
+            )]));
+        } else {
+            blocks.push(Block::List {
+                ordered: false,
+                items,
+            });
+        }
+        Self {
+            url: Some(Url::parse("about:history").expect("static url")),
+            title: "Global History".to_string(),
+            blocks,
+            links,
+            headings: vec![Heading {
+                level: 1,
+                text: "Global History".to_string(),
+                block_index: 0,
+                fragment: Some("top".to_string()),
+            }],
+            anchors: vec![Anchor {
+                id: "top".to_string(),
+                block_index: 0,
+            }],
+            forms: Vec::new(),
+            form_fields: Vec::new(),
+            source_html: None,
+        }
     }
 
     pub fn visible_form_field_ids(&self) -> Vec<usize> {

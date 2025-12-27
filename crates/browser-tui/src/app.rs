@@ -335,8 +335,9 @@ pub enum Message {
     HelpScrollUp(usize),
     HelpClose,
     CycleTheme,
-    // Reader Mode
+    // Reader Mode & View Source
     ToggleReaderMode,
+    ToggleViewSource,
     // History & External
     HistoryBack,
     HistoryForward,
@@ -454,10 +455,7 @@ impl AppState {
     ) -> Self {
         let (viewport_width, viewport_height) =
             compute_viewport_inner(terminal_width, terminal_height, false);
-        let mut tabs = TabManager::new(viewport_width);
-        let _ = tabs
-            .active_mut()
-            .ensure_layout_with_theme(viewport_width, 1, &theme);
+        let tabs = TabManager::new(viewport_width, 1, &theme);
 
         Self {
             mode: Mode::Normal,
@@ -520,7 +518,7 @@ impl AppState {
             let tab_id = if idx == 0 {
                 self.tabs.active().id
             } else {
-                self.tabs.open_new_tab(self.viewport_width, false)
+                self.tabs.open_new_tab(self.viewport_width, self.theme_version, &self.theme, false)
             };
 
             if let Some(tab) = self.tabs.find_by_id_mut(tab_id) {
@@ -543,11 +541,7 @@ impl AppState {
         }
 
         let target_idx = snap.active_tab.min(self.tabs.len().saturating_sub(1));
-        let _ = self.tabs.switch_to(target_idx, self.viewport_width);
-        let w = self.viewport_width;
-        let tv = self.theme_version;
-        let theme = &self.theme;
-        let _ = self.tabs.active_mut().ensure_layout_with_theme(w, tv, theme);
+        let _ = self.tabs.switch_to(target_idx, self.viewport_width, self.theme_version, &self.theme);
 
         let count = self.tabs.len();
         self.status_message = format!("Restored session ({count} tabs)");
@@ -630,12 +624,16 @@ impl AppState {
     fn max_scroll_y(&mut self) -> usize {
         let w = self.viewport_width;
         let h = self.viewport_height;
-        self.tabs.active_mut().ensure_layout(w).max_scroll_y(h)
+        let tv = self.theme_version;
+        let theme = &self.theme;
+        self.tabs.active_mut().ensure_layout_with_theme(w, tv, theme).max_scroll_y(h)
     }
 
     fn max_scroll_x(&mut self) -> usize {
         let w = self.viewport_width;
-        self.tabs.active_mut().ensure_layout(w).max_scroll_x(w)
+        let tv = self.theme_version;
+        let theme = &self.theme;
+        self.tabs.active_mut().ensure_layout_with_theme(w, tv, theme).max_scroll_x(w)
     }
 
     fn half_page(&self) -> usize {
@@ -660,6 +658,22 @@ impl AppState {
 
         let vw = self.viewport_width;
         let vh = self.viewport_height;
+        let tv = self.theme_version;
+
+        // Pre-build internal `about:*` pages before borrowing `self.tabs` mutably.
+        let builtin_doc: Option<Document> = if target.scheme() == "about" {
+            match target.path().to_ascii_lowercase().as_str() {
+                "start" => Some(Document::welcome()),
+                "about" => Some(Document::about_index()),
+                "bookmarks" => Some(Document::about_bookmarks(self.bookmarks.list())),
+                "history" => Some(Document::about_history(self.global_history.list())),
+                _ => None,
+            }
+        } else {
+            None
+        };
+
+        let theme = &self.theme;
         let tab = self.tabs.find_by_id_mut(tab_id)?;
 
         if record_history {
@@ -680,14 +694,14 @@ impl AppState {
             tab.focused_link = restore.as_ref().and_then(|r| r.focused_link);
 
             let msg = if let Some(ref restore_state) = restore {
-                let layout = tab.ensure_layout(vw);
+                let layout = tab.ensure_layout_with_theme(vw, tv, theme);
                 let max_y = layout.max_scroll_y(vh);
                 let max_x = layout.max_scroll_x(vw);
                 tab.scroll_y = restore_state.scroll_y.min(max_y);
                 tab.scroll_x = restore_state.scroll_x.min(max_x);
                 "Restored view".to_string()
             } else if let Some(fragment) = target.fragment() {
-                jump_tab_to_fragment(tab, fragment, vw, vh)
+                jump_tab_to_fragment(tab, fragment, vw, vh, tv, theme)
             } else {
                 tab.scroll_y = 0;
                 tab.scroll_x = 0;
@@ -697,21 +711,21 @@ impl AppState {
             return None;
         }
 
-        // Built-in `about:start` page.
-        if target.scheme() == "about" && target.path() == "start" {
+        // Built-in offline `about:*` pages (`about:start`, `about:about`, `about:bookmarks`, `about:history`).
+        if let Some(doc) = builtin_doc {
             tab.active_request_id = tab.active_request_id.wrapping_add(1);
             tab.loading = false;
-            let doc = Document::welcome();
+            let page_title = doc.title.clone();
             if record_history {
-                tab.history.push(target.clone(), &doc.title);
+                tab.history.push(target.clone(), &page_title);
             }
             tab.address = target.to_string();
             tab.current_url = Some(target.clone());
             tab.reader_mode = false;
-            tab.set_full_document(doc, vw);
+            tab.set_full_document(doc, vw, tv, theme);
 
             let msg = if let Some(restore_state) = restore {
-                let layout = tab.ensure_layout(vw);
+                let layout = tab.ensure_layout_with_theme(vw, tv, theme);
                 let max_y = layout.max_scroll_y(vh);
                 let max_x = layout.max_scroll_x(vw);
                 tab.scroll_y = restore_state.scroll_y.min(max_y);
@@ -719,11 +733,11 @@ impl AppState {
                 tab.focused_link = restore_state
                     .focused_link
                     .filter(|&id| id < tab.active_document().links.len());
-                "Restored Start Page".to_string()
+                format!("Restored {page_title}")
             } else if let Some(fragment) = target.fragment() {
-                jump_tab_to_fragment(tab, fragment, vw, vh)
+                jump_tab_to_fragment(tab, fragment, vw, vh, tv, theme)
             } else {
-                "Loaded Start Page".to_string()
+                format!("Loaded {page_title}")
             };
             self.status_message = msg;
             return None;
@@ -761,6 +775,8 @@ impl AppState {
     fn cycle_link(&mut self, forward: bool) {
         let vw = self.viewport_width;
         let vh = self.viewport_height;
+        let tv = self.theme_version;
+        let theme = &self.theme;
         let tab = self.tabs.active_mut();
         let total = tab.active_document().links.len();
         if total == 0 {
@@ -773,7 +789,7 @@ impl AppState {
             Some(cur) if forward => (cur + 1) % total,
             Some(cur) => (cur + total - 1) % total,
             None => {
-                let visible = tab.ensure_layout(vw).visible_links(tab.scroll_y, vh);
+                let visible = tab.ensure_layout_with_theme(vw, tv, theme).visible_links(tab.scroll_y, vh);
                 if forward {
                     visible.first().map(|l| l.link_id).unwrap_or(0)
                 } else {
@@ -783,7 +799,7 @@ impl AppState {
         };
 
         tab.focused_link = Some(next_id);
-        ensure_tab_link_visible(tab, next_id, vw, vh);
+        ensure_tab_link_visible(tab, next_id, vw, vh, tv, theme);
     }
 
     fn follow_link_by_id(&mut self, link_id: usize, open_in_new_tab: bool) -> Option<Command> {
@@ -797,7 +813,7 @@ impl AppState {
             .clone();
 
         if open_in_new_tab {
-            let new_tab_id = self.tabs.open_new_tab(self.viewport_width, true);
+            let new_tab_id = self.tabs.open_new_tab(self.viewport_width, self.theme_version, &self.theme, true);
             self.focus = FocusTarget::Document;
             self.navigate_tab_to_url(new_tab_id, href, true, None, CachePolicy::Default)
         } else {
@@ -809,6 +825,8 @@ impl AppState {
     fn cycle_form_field(&mut self, forward: bool) {
         let vw = self.viewport_width;
         let vh = self.viewport_height;
+        let tv = self.theme_version;
+        let theme = &self.theme;
         let tab = self.tabs.active_mut();
         let visible_ids = tab.active_document().visible_form_field_ids();
         if visible_ids.is_empty() {
@@ -837,7 +855,7 @@ impl AppState {
 
         tab.focused_link = None;
         tab.focused_field = Some(next_id);
-        ensure_tab_field_visible(tab, next_id, vw, vh);
+        ensure_tab_field_visible(tab, next_id, vw, vh, tv, theme);
 
         if let Some(field) = tab.active_document().form_fields.get(next_id) {
             let hint = match &field.kind {
@@ -900,6 +918,8 @@ impl AppState {
     fn step_search_match(&mut self, forward: bool) {
         let vh = self.viewport_height;
         let vw = self.viewport_width;
+        let tv = self.theme_version;
+        let theme = &self.theme;
         let tab = self.tabs.active_mut();
         if tab.search_matches.is_empty() {
             self.status_message = if tab.search_query.is_empty() {
@@ -918,7 +938,7 @@ impl AppState {
         };
         tab.active_search_match = Some(next_idx);
         let row = tab.search_matches[next_idx].row;
-        let max_y = tab.ensure_layout(vw).max_scroll_y(vh);
+        let max_y = tab.ensure_layout_with_theme(vw, tv, theme).max_scroll_y(vh);
         tab.scroll_y = row.min(max_y);
         self.status_message = format!("Match {}/{total} for '{}'", next_idx + 1, tab.search_query);
     }
@@ -929,12 +949,14 @@ fn jump_tab_to_fragment(
     fragment: &str,
     vw: u16,
     vh: u16,
+    tv: u64,
+    theme: &Theme,
 ) -> String {
     if fragment.is_empty() {
         tab.scroll_y = 0;
         return "Jumped to top".to_string();
     }
-    let layout = tab.ensure_layout(vw);
+    let layout = tab.ensure_layout_with_theme(vw, tv, theme);
     let max_y = layout.max_scroll_y(vh);
     if let Some(row) = layout.row_for_anchor(fragment) {
         tab.scroll_y = row.min(max_y);
@@ -949,8 +971,10 @@ fn ensure_tab_link_visible(
     link_id: usize,
     vw: u16,
     vh: u16,
+    tv: u64,
+    theme: &Theme,
 ) {
-    let layout = tab.ensure_layout(vw);
+    let layout = tab.ensure_layout_with_theme(vw, tv, theme);
     let row = layout
         .links
         .iter()
@@ -974,8 +998,10 @@ fn ensure_tab_field_visible(
     field_id: usize,
     vw: u16,
     vh: u16,
+    tv: u64,
+    theme: &Theme,
 ) {
-    let layout = tab.ensure_layout(vw);
+    let layout = tab.ensure_layout_with_theme(vw, tv, theme);
     let Some(row) = layout.row_for_field(field_id) else {
         return;
     };
@@ -1138,6 +1164,7 @@ fn action_to_message(action: BindableAction) -> Message {
         BindableAction::ExportMarkdown => Message::ExportMarkdown,
         BindableAction::ExportPlainText => Message::ExportPlainText,
         BindableAction::DownloadTarget => Message::DownloadTarget,
+        BindableAction::ToggleViewSource => Message::ToggleViewSource,
     }
 }
 
@@ -1313,6 +1340,7 @@ fn map_document_key(state: &AppState, key: KeyEvent) -> Message {
         KeyCode::Char('n') => Message::SearchNext,
         KeyCode::Char('N') => Message::SearchPrev,
         KeyCode::Char('R') => Message::ToggleReaderMode,
+        KeyCode::Char('v') => Message::ToggleViewSource,
         KeyCode::Char('H') => Message::HistoryBack,
         KeyCode::Char('L') => Message::HistoryForward,
         KeyCode::Char('y') => Message::CopyCurrentUrl,
@@ -1529,13 +1557,13 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
         }
         // ==================== Tabs ====================
         Message::NewTab => {
-            let _ = state.tabs.open_new_tab(state.viewport_width, true);
+            let _ = state.tabs.open_new_tab(state.viewport_width, state.theme_version, &state.theme, true);
             state.focus = FocusTarget::Document;
             state.status_message = format!("Opened tab {}", state.tabs.len());
             None
         }
         Message::CloseTab => {
-            let (closed_id, closed_tab) = state.tabs.close_active(state.viewport_width);
+            let (closed_id, closed_tab) = state.tabs.close_active(state.viewport_width, state.theme_version, &state.theme);
             state.focus = FocusTarget::Document;
             state.status_message = if closed_tab {
                 format!("Closed tab ({} open, press u to reopen)", state.tabs.len())
@@ -1549,7 +1577,7 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
                 state.status_message = "No closed tabs to reopen".to_string();
                 return None;
             };
-            let new_id = state.tabs.open_new_tab(state.viewport_width, true);
+            let new_id = state.tabs.open_new_tab(state.viewport_width, state.theme_version, &state.theme, true);
             state.focus = FocusTarget::Document;
             if let Some(tab) = state.tabs.find_by_id_mut(new_id) {
                 tab.reader_mode = closed.reader_mode;
@@ -1568,11 +1596,7 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
             }
         }
         Message::NextTab => {
-            if state.tabs.switch_next(state.viewport_width) {
-                let w = state.viewport_width;
-                let tv = state.theme_version;
-                let theme = &state.theme;
-                let _ = state.tabs.active_mut().ensure_layout_with_theme(w, tv, theme);
+            if state.tabs.switch_next(state.viewport_width, state.theme_version, &state.theme) {
                 state.focus = FocusTarget::Document;
                 state.status_message = format!(
                     "Tab {}/{}: {}",
@@ -1584,11 +1608,7 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
             None
         }
         Message::PrevTab => {
-            if state.tabs.switch_prev(state.viewport_width) {
-                let w = state.viewport_width;
-                let tv = state.theme_version;
-                let theme = &state.theme;
-                let _ = state.tabs.active_mut().ensure_layout_with_theme(w, tv, theme);
+            if state.tabs.switch_prev(state.viewport_width, state.theme_version, &state.theme) {
                 state.focus = FocusTarget::Document;
                 state.status_message = format!(
                     "Tab {}/{}: {}",
@@ -1600,11 +1620,7 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
             None
         }
         Message::SelectTab(index) => {
-            if state.tabs.switch_to(index, state.viewport_width) {
-                let w = state.viewport_width;
-                let tv = state.theme_version;
-                let theme = &state.theme;
-                let _ = state.tabs.active_mut().ensure_layout_with_theme(w, tv, theme);
+            if state.tabs.switch_to(index, state.viewport_width, state.theme_version, &state.theme) {
                 state.focus = FocusTarget::Document;
                 state.status_message = format!(
                     "Tab {}/{}: {}",
@@ -1688,8 +1704,10 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
         Message::OutlineJump { return_focus } => {
             let vh = state.viewport_height;
             let vw = state.viewport_width;
+            let tv = state.theme_version;
+            let theme = &state.theme;
             let tab = state.tabs.active_mut();
-            let layout = tab.ensure_layout(vw);
+            let layout = tab.ensure_layout_with_theme(vw, tv, theme);
             let max_y = layout.max_scroll_y(vh);
             if let Some(heading) = layout.headings.get(tab.outline_selected).cloned() {
                 tab.scroll_y = heading.row.min(max_y);
@@ -1710,9 +1728,11 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
         Message::SearchChar(c) => {
             let vw = state.viewport_width;
             let vh = state.viewport_height;
+            let tv = state.theme_version;
+            let theme = &state.theme;
             let tab = state.tabs.active_mut();
             tab.search_query.push(c);
-            let _ = tab.ensure_layout(vw);
+            let _ = tab.ensure_layout_with_theme(vw, tv, theme);
             tab.recompute_search(true);
             let max_y = tab.current_layout().max_scroll_y(vh);
             tab.scroll_y = tab.scroll_y.min(max_y);
@@ -1721,9 +1741,11 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
         Message::SearchBackspace => {
             let vw = state.viewport_width;
             let vh = state.viewport_height;
+            let tv = state.theme_version;
+            let theme = &state.theme;
             let tab = state.tabs.active_mut();
             tab.search_query.pop();
-            let _ = tab.ensure_layout(vw);
+            let _ = tab.ensure_layout_with_theme(vw, tv, theme);
             tab.recompute_search(true);
             let max_y = tab.current_layout().max_scroll_y(vh);
             tab.scroll_y = tab.scroll_y.min(max_y);
@@ -1798,24 +1820,30 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
                     None
                 }
                 Some(1) => {
+                    let tv = state.theme_version;
+                    let theme = &state.theme;
                     let tab = state.tabs.active_mut();
                     let changed = toggle_checkbox(&mut tab.active_document_mut().form_fields, field_id);
                     if changed {
-                        tab.invalidate_layout(vw);
+                        tab.invalidate_layout(vw, tv, theme);
                         state.status_message = "Toggled checkbox".to_string();
                     }
                     None
                 }
                 Some(2) => {
+                    let tv = state.theme_version;
+                    let theme = &state.theme;
                     let tab = state.tabs.active_mut();
                     let changed = select_radio(&mut tab.active_document_mut().form_fields, field_id);
                     if changed {
-                        tab.invalidate_layout(vw);
+                        tab.invalidate_layout(vw, tv, theme);
                         state.status_message = "Selected radio option".to_string();
                     }
                     None
                 }
                 Some(3) => {
+                    let tv = state.theme_version;
+                    let theme = &state.theme;
                     let tab = state.tabs.active_mut();
                     let changed = tab
                         .active_document_mut()
@@ -1823,7 +1851,7 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
                         .get_mut(field_id)
                         .is_some_and(|f| f.cycle_select(true));
                     if changed {
-                        tab.invalidate_layout(vw);
+                        tab.invalidate_layout(vw, tv, theme);
                         state.status_message = "Changed select option".to_string();
                     }
                     None
@@ -1837,6 +1865,8 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
                 return None;
             };
             let vw = state.viewport_width;
+            let tv = state.theme_version;
+            let theme = &state.theme;
             let tab = state.tabs.active_mut();
             let changed = tab
                 .active_document_mut()
@@ -1844,7 +1874,7 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
                 .get_mut(field_id)
                 .is_some_and(|f| f.cycle_select(forward));
             if changed {
-                tab.invalidate_layout(vw);
+                tab.invalidate_layout(vw, tv, theme);
                 state.status_message = "Changed select option".to_string();
             }
             None
@@ -1852,6 +1882,8 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
         Message::FormEditChar(c) => {
             if let Mode::FormInput { field_id } = state.mode {
                 let vw = state.viewport_width;
+                let tv = state.theme_version;
+                let theme = &state.theme;
                 let tab = state.tabs.active_mut();
                 if let Some(val) = tab
                     .active_document_mut()
@@ -1860,7 +1892,7 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
                     .and_then(|f| f.text_value_mut())
                 {
                     val.push(c);
-                    tab.invalidate_layout(vw);
+                    tab.invalidate_layout(vw, tv, theme);
                 }
             }
             None
@@ -1868,6 +1900,8 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
         Message::FormEditBackspace => {
             if let Mode::FormInput { field_id } = state.mode {
                 let vw = state.viewport_width;
+                let tv = state.theme_version;
+                let theme = &state.theme;
                 let tab = state.tabs.active_mut();
                 if let Some(val) = tab
                     .active_document_mut()
@@ -1876,7 +1910,7 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
                     .and_then(|f| f.text_value_mut())
                 {
                     val.pop();
-                    tab.invalidate_layout(vw);
+                    tab.invalidate_layout(vw, tv, theme);
                 }
             }
             None
@@ -1884,6 +1918,8 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
         Message::FormEditClear => {
             if let Mode::FormInput { field_id } = state.mode {
                 let vw = state.viewport_width;
+                let tv = state.theme_version;
+                let theme = &state.theme;
                 let tab = state.tabs.active_mut();
                 if let Some(val) = tab
                     .active_document_mut()
@@ -1892,7 +1928,7 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
                     .and_then(|f| f.text_value_mut())
                 {
                     val.clear();
-                    tab.invalidate_layout(vw);
+                    tab.invalidate_layout(vw, tv, theme);
                 }
             }
             None
@@ -1995,7 +2031,7 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
                 return None;
             };
             if open_in_new_tab {
-                let new_tab_id = state.tabs.open_new_tab(state.viewport_width, true);
+                let new_tab_id = state.tabs.open_new_tab(state.viewport_width, state.theme_version, &state.theme, true);
                 state.focus = FocusTarget::Document;
                 state.navigate_tab_to_url(new_tab_id, url, true, None, CachePolicy::Default)
             } else {
@@ -2243,7 +2279,7 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
             };
             if let Some(idx) = clicked_tab
                 && let Some((closed_id, closed_tab)) =
-                    state.tabs.close_tab_at(idx, state.viewport_width)
+                    state.tabs.close_tab_at(idx, state.viewport_width, state.theme_version, &state.theme)
             {
                 state.status_message = if closed_tab {
                     format!("Closed tab ({} open, press u to reopen)", state.tabs.len())
@@ -2323,11 +2359,13 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
             state.push_toast(msg, ToastLevel::Info);
             None
         }
-        // ==================== Reader Mode ====================
+        // ==================== Reader Mode & View Source ====================
         Message::ToggleReaderMode => {
             let vw = state.viewport_width;
             let vh = state.viewport_height;
-            match state.tabs.active_mut().toggle_reader_mode(vw, vh) {
+            let tv = state.theme_version;
+            let theme = &state.theme;
+            match state.tabs.active_mut().toggle_reader_mode(vw, vh, tv, theme) {
                 Ok(true) => {
                     state.status_message = "Reader Mode ON (press R to return to full DOM)".to_string();
                 }
@@ -2336,6 +2374,25 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
                 }
                 Err(msg) => {
                     state.status_message = msg.to_string();
+                }
+            }
+            None
+        }
+        Message::ToggleViewSource => {
+            let vw = state.viewport_width;
+            let vh = state.viewport_height;
+            let tv = state.theme_version;
+            let theme = &state.theme;
+            match state.tabs.active_mut().toggle_source_view(vw, vh, tv, theme) {
+                Ok(true) => {
+                    state.status_message = "View Source ON (press v to return)".to_string();
+                }
+                Ok(false) => {
+                    state.status_message = "View Source OFF".to_string();
+                }
+                Err(msg) => {
+                    state.status_message = msg.to_string();
+                    state.push_toast(msg, ToastLevel::Info);
                 }
             }
             None
@@ -2435,19 +2492,21 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
         Message::Navigate(raw) => {
             let tab_id = state.tabs.active().id;
             let trimmed = raw.trim();
-            if trimmed.to_ascii_lowercase().starts_with("about:start")
-                && let Ok(start) = Url::parse(trimmed)
+            if trimmed.to_ascii_lowercase().starts_with("about:")
+                && let Ok(about_url) = Url::parse(trimmed)
             {
-                return state.navigate_tab_to_url(tab_id, start, true, None, CachePolicy::Default);
+                return state.navigate_tab_to_url(tab_id, about_url, true, None, CachePolicy::Default);
             }
             match resolve_address_input(&raw, &state.search_engine_template) {
                 Ok(url) => state.navigate_tab_to_url(tab_id, url, true, None, CachePolicy::Default),
                 Err(err) => {
                     let vw = state.viewport_width;
+                    let tv = state.theme_version;
+                    let theme = &state.theme;
                     let tab = state.tabs.active_mut();
                     tab.address = raw.clone();
                     tab.loading = false;
-                    tab.set_full_document(Document::error_page(&raw, &err.to_string()), vw);
+                    tab.set_full_document(Document::error_page(&raw, &err.to_string()), vw, tv, theme);
                     state.status_message = err.to_string();
                     None
                 }
@@ -2462,6 +2521,8 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
         } => {
             let vw = state.viewport_width;
             let vh = state.viewport_height;
+            let tv = state.theme_version;
+            let theme = &state.theme;
             let is_active = state.tabs.active().id == tab_id;
             let Some(tab) = state.tabs.find_by_id_mut(tab_id) else {
                 return None;
@@ -2478,7 +2539,7 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
             let title = document.title.clone();
             tab.history
                 .update_current_metadata(final_url.as_ref(), &title);
-            tab.set_full_document(*document, vw);
+            tab.set_full_document(*document, vw, tv, theme);
 
             let blocks = tab.active_document().blocks.len();
             let headings = tab.active_document().headings.len();
@@ -2495,9 +2556,9 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
 
             if let Some(restore) = tab.pending_restore.take() {
                 if let Some(ref frag) = restore.fragment {
-                    status = jump_tab_to_fragment(tab, frag, vw, vh);
+                    status = jump_tab_to_fragment(tab, frag, vw, vh, tv, theme);
                 } else {
-                    let layout = tab.ensure_layout(vw);
+                    let layout = tab.ensure_layout_with_theme(vw, tv, theme);
                     let max_y = layout.max_scroll_y(vh);
                     let max_x = layout.max_scroll_x(vw);
                     tab.scroll_y = restore.scroll_y.min(max_y);
@@ -2527,6 +2588,8 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
             error,
         } => {
             let vw = state.viewport_width;
+            let tv = state.theme_version;
+            let theme = &state.theme;
             let is_active = state.tabs.active().id == tab_id;
             let Some(tab) = state.tabs.find_by_id_mut(tab_id) else {
                 return None;
@@ -2536,7 +2599,7 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
             }
             tab.loading = false;
             tab.pending_restore = None;
-            tab.set_full_document(Document::error_page(&target, &error), vw);
+            tab.set_full_document(Document::error_page(&target, &error), vw, tv, theme);
             if is_active {
                 state.status_message = format!("Error: {error}");
             }
@@ -3307,5 +3370,64 @@ mod tests {
         assert_eq!(fresh.tabs.active_index(), 1);
         assert!(fresh.outline_visible());
         assert_eq!(cmds.len(), 2);
+    }
+
+    #[test]
+    fn view_source_about_pages_and_theme_persistence_on_scroll_work() {
+        let mut state = AppState::new(100, 24);
+
+        // Switch to Dark theme and scroll down: theme_version must remain active (no reversion to Default)
+        update(&mut state, Message::CycleTheme);
+        assert_eq!(state.theme_preset, ThemePreset::Dark);
+        let dark_h1 = state.theme.heading_1;
+        update(&mut state, Message::ScrollDown(2));
+        let h1_fg = state.tabs.active().current_layout().lines[0].spans[0]
+            .style
+            .fg;
+        assert_eq!(h1_fg, Some(dark_h1));
+
+        // Load an HTML document and toggle View Source (`v`) on and off cleanly
+        let html = "<!DOCTYPE html><html><head><title>Src</title></head><body><p>Rendered</p></body></html>";
+        let url = Url::parse("https://src.example/").unwrap();
+        let doc = parse_html(html, Some(&url));
+        let cmd = update(&mut state, Message::Navigate(url.to_string())).unwrap();
+        let Command::Fetch {
+            tab_id, request_id, ..
+        } = cmd
+        else {
+            panic!("expected fetch");
+        };
+        update(
+            &mut state,
+            Message::PageLoaded {
+                tab_id,
+                request_id,
+                document: Box::new(doc),
+                from_cache: false,
+                revalidated: false,
+            },
+        );
+        let v_key = map_key(&state, key(KeyCode::Char('v')));
+        update(&mut state, v_key);
+        assert!(state.tabs.active().source_mode);
+        assert!(
+            state
+                .tabs
+                .active()
+                .current_layout()
+                .dump_text()
+                .contains("<p>Rendered</p>")
+        );
+        update(&mut state, Message::ToggleViewSource);
+        assert!(!state.tabs.active().source_mode);
+
+        // Built-in about:bookmarks and about:about navigate offline without spawning fetches
+        state.bookmarks.add_or_update("https://rust-lang.org/", "Rust");
+        assert!(update(&mut state, Message::Navigate("about:bookmarks".into())).is_none());
+        assert_eq!(state.tabs.active().title(), "Bookmarks");
+        assert_eq!(state.tabs.active().active_document().links.len(), 1);
+
+        assert!(update(&mut state, Message::Navigate("about:about".into())).is_none());
+        assert_eq!(state.tabs.active().title(), "About tui-browser");
     }
 }

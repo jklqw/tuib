@@ -5,14 +5,13 @@ use browser_widgets::{
 use url::Url;
 
 const MAX_CLOSED_TABS: usize = 20;
-const INACTIVE_READER_CACHE_THRESHOLD: usize = 8;
+const INACTIVE_CACHE_THRESHOLD: usize = 8;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingRestore {
     pub scroll_y: usize,
     pub scroll_x: usize,
     pub focused_link: Option<usize>,
-    pub focused_field: Option<usize>,
     pub fragment: Option<String>,
 }
 
@@ -25,8 +24,8 @@ pub struct ClosedTab {
     pub reader_mode: bool,
 }
 
-/// Per-tab independent browsing state (history, full + optional Reader Mode document,
-/// cached layout, scroll offsets, outline cursor, and search matches).
+/// Per-tab independent browsing state (history, full + optional Reader Mode / View Source
+/// documents, theme-aware cached layout, scroll offsets, outline cursor, and search state).
 #[derive(Debug)]
 pub struct Tab {
     pub id: u64,
@@ -35,12 +34,15 @@ pub struct Tab {
     pub history: History,
     pub full_document: Document,
     pub reader_document: Option<Document>,
+    pub source_document: Option<Document>,
     pub reader_mode: bool,
+    pub source_mode: bool,
     pub doc_version: u64,
     pub layout_cache: LayoutCache,
     pub scroll_y: usize,
     pub scroll_x: usize,
     pub focused_link: Option<usize>,
+    pub focused_field: Option<usize>,
     pub outline_selected: usize,
     pub search_query: String,
     pub search_matches: Vec<SearchMatch>,
@@ -51,14 +53,15 @@ pub struct Tab {
 }
 
 impl Tab {
-    pub fn welcome(id: u64, viewport_width: u16) -> Self {
+    pub fn welcome(id: u64, viewport_width: u16, theme_version: u64, theme: &Theme) -> Self {
         let document = Document::welcome();
         let start_url = document.url.clone();
         let mut history = History::new();
         if let Some(ref url) = start_url {
             history.push(url.clone(), &document.title);
         }
-        let layout_cache = LayoutCache::new(1, viewport_width, &document);
+        let layout_cache =
+            LayoutCache::new_with_theme(1, viewport_width, theme_version, &document, theme);
 
         Self {
             id,
@@ -70,7 +73,9 @@ impl Tab {
             history,
             full_document: document,
             reader_document: None,
+            source_document: None,
             reader_mode: false,
+            source_mode: false,
             doc_version: 1,
             layout_cache,
             scroll_y: 0,
@@ -87,8 +92,13 @@ impl Tab {
         }
     }
 
-    /// Returns whichever [`Document`] view is currently active (Reader Mode or Full DOM).
+    /// Returns whichever [`Document`] view is currently active (View Source, Reader Mode, or Full DOM).
     pub fn active_document(&self) -> &Document {
+        if self.source_mode
+            && let Some(ref src_doc) = self.source_document
+        {
+            return src_doc;
+        }
         if self.reader_mode
             && let Some(ref reader_doc) = self.reader_document
         {
@@ -98,23 +108,22 @@ impl Tab {
     }
 
     pub fn active_document_mut(&mut self) -> &mut Document {
+        if self.source_mode && self.source_document.is_some() {
+            return self.source_document.as_mut().expect("checked");
+        }
         if self.reader_mode && self.reader_document.is_some() {
             return self.reader_document.as_mut().expect("checked");
         }
         &mut self.full_document
     }
 
-    pub fn invalidate_layout(&mut self, viewport_width: u16) {
+    pub fn invalidate_layout(&mut self, viewport_width: u16, theme_version: u64, theme: &Theme) {
         self.doc_version = self.doc_version.wrapping_add(1);
-        let _ = self.ensure_layout(viewport_width);
+        let _ = self.ensure_layout_with_theme(viewport_width, theme_version, theme);
     }
 
     pub fn title(&self) -> &str {
         &self.active_document().title
-    }
-
-    pub fn ensure_layout(&mut self, viewport_width: u16) -> &DocumentLayout {
-        self.ensure_layout_with_theme(viewport_width, 0, &Theme::default())
     }
 
     pub fn ensure_layout_with_theme(
@@ -123,7 +132,11 @@ impl Tab {
         theme_version: u64,
         theme: &Theme,
     ) -> &DocumentLayout {
-        let doc = if self.reader_mode
+        let doc = if self.source_mode
+            && let Some(ref src_doc) = self.source_document
+        {
+            src_doc
+        } else if self.reader_mode
             && let Some(ref reader_doc) = self.reader_document
         {
             reader_doc
@@ -138,8 +151,16 @@ impl Tab {
         self.layout_cache.current()
     }
 
-    pub fn set_full_document(&mut self, document: Document, viewport_width: u16) {
+    pub fn set_full_document(
+        &mut self,
+        document: Document,
+        viewport_width: u16,
+        theme_version: u64,
+        theme: &Theme,
+    ) {
         self.full_document = document;
+        self.source_mode = false;
+        self.source_document = None;
         self.reader_document = if self.reader_mode {
             self.full_document.to_reader_mode()
         } else {
@@ -154,18 +175,28 @@ impl Tab {
         self.focused_link = None;
         self.focused_field = None;
         self.outline_selected = 0;
-        let _ = self.ensure_layout(viewport_width);
+        let _ = self.ensure_layout_with_theme(viewport_width, theme_version, theme);
         self.recompute_search(false);
     }
 
     /// Reversibly toggles Reader Mode on this tab without discarding the full DOM.
-    pub fn toggle_reader_mode(&mut self, viewport_width: u16, viewport_height: u16) -> Result<bool, &'static str> {
+    pub fn toggle_reader_mode(
+        &mut self,
+        viewport_width: u16,
+        viewport_height: u16,
+        theme_version: u64,
+        theme: &Theme,
+    ) -> Result<bool, &'static str> {
+        self.source_mode = false;
         if self.reader_mode {
             self.reader_mode = false;
             self.doc_version = self.doc_version.wrapping_add(1);
             self.focused_link = None;
+            self.focused_field = None;
             self.outline_selected = 0;
-            let max_y = self.ensure_layout(viewport_width).max_scroll_y(viewport_height);
+            let max_y = self
+                .ensure_layout_with_theme(viewport_width, theme_version, theme)
+                .max_scroll_y(viewport_height);
             self.scroll_y = self.scroll_y.min(max_y);
             self.scroll_x = 0;
             self.recompute_search(false);
@@ -184,8 +215,54 @@ impl Tab {
         self.focused_link = None;
         self.focused_field = None;
         self.outline_selected = 0;
-        let max_y = self.ensure_layout(viewport_width).max_scroll_y(viewport_height);
+        let max_y = self
+            .ensure_layout_with_theme(viewport_width, theme_version, theme)
+            .max_scroll_y(viewport_height);
         self.scroll_y = self.scroll_y.min(max_y);
+        self.scroll_x = 0;
+        self.recompute_search(false);
+        Ok(true)
+    }
+
+    /// Reversibly toggles sanitized HTML/XML View Source without re-fetching.
+    pub fn toggle_source_view(
+        &mut self,
+        viewport_width: u16,
+        viewport_height: u16,
+        theme_version: u64,
+        theme: &Theme,
+    ) -> Result<bool, &'static str> {
+        if self.source_mode {
+            self.source_mode = false;
+            self.doc_version = self.doc_version.wrapping_add(1);
+            self.focused_link = None;
+            self.focused_field = None;
+            self.outline_selected = 0;
+            let max_y = self
+                .ensure_layout_with_theme(viewport_width, theme_version, theme)
+                .max_scroll_y(viewport_height);
+            self.scroll_y = self.scroll_y.min(max_y);
+            self.scroll_x = 0;
+            self.recompute_search(false);
+            return Ok(false);
+        }
+
+        if self.source_document.is_none() {
+            let Some(src_doc) = self.full_document.to_source_document() else {
+                return Err("View Source is only available for HTML/XML pages");
+            };
+            self.source_document = Some(src_doc);
+        }
+
+        self.source_mode = true;
+        self.doc_version = self.doc_version.wrapping_add(1);
+        self.focused_link = None;
+        self.focused_field = None;
+        self.outline_selected = 0;
+        let max_y = self
+            .ensure_layout_with_theme(viewport_width, theme_version, theme)
+            .max_scroll_y(viewport_height);
+        self.scroll_y = 0.min(max_y);
         self.scroll_x = 0;
         self.recompute_search(false);
         Ok(true)
@@ -233,6 +310,9 @@ impl Tab {
         if !self.reader_mode {
             self.reader_document = None;
         }
+        if !self.source_mode {
+            self.source_document = None;
+        }
     }
 }
 
@@ -246,9 +326,9 @@ pub struct TabManager {
 }
 
 impl TabManager {
-    pub fn new(viewport_width: u16) -> Self {
+    pub fn new(viewport_width: u16, theme_version: u64, theme: &Theme) -> Self {
         Self {
-            tabs: vec![Tab::welcome(1, viewport_width)],
+            tabs: vec![Tab::welcome(1, viewport_width, theme_version, theme)],
             active: 0,
             closed: Vec::new(),
             next_id: 2,
@@ -285,56 +365,75 @@ impl TabManager {
             .map(|t| TabItem {
                 title: t.title(),
                 loading: t.loading,
-                reader_mode: t.reader_mode,
+                reader_mode: t.reader_mode && !t.source_mode,
             })
             .collect()
     }
 
-    pub fn open_new_tab(&mut self, viewport_width: u16, switch_to: bool) -> u64 {
-        if self.tabs.len() >= INACTIVE_READER_CACHE_THRESHOLD {
+    pub fn open_new_tab(
+        &mut self,
+        viewport_width: u16,
+        theme_version: u64,
+        theme: &Theme,
+        switch_to: bool,
+    ) -> u64 {
+        if self.tabs.len() >= INACTIVE_CACHE_THRESHOLD {
             self.tabs[self.active].compact_background_caches();
         }
         let id = self.next_id;
         self.next_id = self.next_id.wrapping_add(1);
-        self.tabs.push(Tab::welcome(id, viewport_width));
+        self.tabs
+            .push(Tab::welcome(id, viewport_width, theme_version, theme));
         if switch_to {
             self.active = self.tabs.len() - 1;
         }
         id
     }
 
-    pub fn switch_to(&mut self, index: usize, viewport_width: u16) -> bool {
+    pub fn switch_to(
+        &mut self,
+        index: usize,
+        viewport_width: u16,
+        theme_version: u64,
+        theme: &Theme,
+    ) -> bool {
         if index >= self.tabs.len() || index == self.active {
             return false;
         }
-        if self.tabs.len() >= INACTIVE_READER_CACHE_THRESHOLD {
+        if self.tabs.len() >= INACTIVE_CACHE_THRESHOLD {
             self.tabs[self.active].compact_background_caches();
         }
         self.active = index;
-        // Re-sync layout lazily in case the terminal was resized while this tab was inactive.
-        let _ = self.tabs[self.active].ensure_layout(viewport_width);
+        let _ = self.tabs[self.active].ensure_layout_with_theme(
+            viewport_width,
+            theme_version,
+            theme,
+        );
         true
     }
 
-    pub fn switch_next(&mut self, viewport_width: u16) -> bool {
+    pub fn switch_next(&mut self, viewport_width: u16, theme_version: u64, theme: &Theme) -> bool {
         if self.tabs.len() <= 1 {
             return false;
         }
         let next = (self.active + 1) % self.tabs.len();
-        self.switch_to(next, viewport_width)
+        self.switch_to(next, viewport_width, theme_version, theme)
     }
 
-    pub fn switch_prev(&mut self, viewport_width: u16) -> bool {
+    pub fn switch_prev(&mut self, viewport_width: u16, theme_version: u64, theme: &Theme) -> bool {
         if self.tabs.len() <= 1 {
             return false;
         }
         let prev = (self.active + self.tabs.len() - 1) % self.tabs.len();
-        self.switch_to(prev, viewport_width)
+        self.switch_to(prev, viewport_width, theme_version, theme)
     }
 
-    /// Closes the active tab and returns its `tab_id` (so caller can abort any in-flight fetch).
-    /// When closing the only remaining tab, resets it to the Start Page instead of leaving 0 tabs.
-    pub fn close_active(&mut self, viewport_width: u16) -> (u64, bool) {
+    pub fn close_active(
+        &mut self,
+        viewport_width: u16,
+        theme_version: u64,
+        theme: &Theme,
+    ) -> (u64, bool) {
         let removed_id = self.tabs[self.active].id;
         let snapshot = ClosedTab {
             url: self.tabs[self.active].current_url.clone(),
@@ -358,7 +457,7 @@ impl TabManager {
         if self.tabs.len() == 1 {
             let new_id = self.next_id;
             self.next_id = self.next_id.wrapping_add(1);
-            self.tabs[0] = Tab::welcome(new_id, viewport_width);
+            self.tabs[0] = Tab::welcome(new_id, viewport_width, theme_version, theme);
             return (removed_id, false);
         }
 
@@ -366,17 +465,26 @@ impl TabManager {
         if self.active >= self.tabs.len() {
             self.active = self.tabs.len() - 1;
         }
-        let _ = self.tabs[self.active].ensure_layout(viewport_width);
+        let _ = self.tabs[self.active].ensure_layout_with_theme(
+            viewport_width,
+            theme_version,
+            theme,
+        );
         (removed_id, true)
     }
 
-    /// Closes the tab at `index` (used by mouse middle-click on the tab bar).
-    pub fn close_tab_at(&mut self, index: usize, viewport_width: u16) -> Option<(u64, bool)> {
+    pub fn close_tab_at(
+        &mut self,
+        index: usize,
+        viewport_width: u16,
+        theme_version: u64,
+        theme: &Theme,
+    ) -> Option<(u64, bool)> {
         if index >= self.tabs.len() {
             return None;
         }
         if index == self.active {
-            return Some(self.close_active(viewport_width));
+            return Some(self.close_active(viewport_width, theme_version, theme));
         }
 
         let removed = self.tabs.remove(index);

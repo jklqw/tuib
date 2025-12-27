@@ -84,7 +84,7 @@ fn help_sections() -> &'static [(&'static str, &'static [(&'static str, &'static
                 ("gt / ] and gT / [", "Switch next / previous tab (Alt+1..9 direct)"),
                 ("b / Ctrl+o (go)", "Toggle / focus Heading Outline Pane"),
                 ("/ and n / N", "Live in-page search and next / previous match"),
-                ("R", "Toggle reversible Reader Mode for current tab"),
+                ("R / v", "Toggle reversible Reader Mode / View Source (HTML/XML)"),
             ],
         ),
         (

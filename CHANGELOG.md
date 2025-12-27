@@ -1,0 +1,27 @@
+# Changelog
+
+All notable milestones of `tui-browser`, organized by incremental development phase.
+
+## [1.0.0] — Phase 8 (Final Release)
+- **RSS 2.0 & Atom Feed Reader (`browser-core::feed`):** Automatic detection and native rendering of RSS/Atom XML feeds with clickable entry links, timestamps, CDATA/entity decoding, and summaries (zero new dependencies).
+- **Offline View Source (`v`):** Instant reversible toggle between rendered HTML/XML and sanitized raw source (`Block::CodeBlock`).
+- **Built-in `about:` Pages:** Offline `about:start`, `about:about`, `about:bookmarks`, and `about:history` pages with clickable links.
+- **End-to-End Live HTTP Integration Test Suite:** In-process `tokio::net::TcpListener` HTTP/1.1 test server verifying redirects, cookies, `Cache-Control`/`ETag`/`304`, `POST` forms, Atom feeds, streaming downloads, `ResponseTooLarge`, and `404` handling.
+- **Bug Fixes:** Fixed `focused_field` placement on `Tab` vs. `PendingRestore` and ensured every layout recomputation preserves the active `(theme_version, &Theme)` across scrolls, reloads, form edits, and tab switches.
+- **Release Automation:** Added `.github/workflows/release.yml` for cross-platform tagged releases.
+
+## [0.2.0] — Phase 7
+- Optional mouse support (click tabs/links/forms/outline/address bar, middle-click close tab, wheel scroll; `--no-mouse`).
+- Open-tabs session persistence (`session.json`, `0600` Unix permissions; `--no-session`).
+- Markdown (`S`, `--export-md`) and Plain Text (`gs`, `--export-txt`) page export with traversal-safe filenames.
+- Streaming file downloads (`D`, `--download-dir`, 50 MiB cap).
+- Unified role-based theming across 100% of `browser-widgets`.
+
+## [0.1.0] — Phases 0–6
+- **Phase 0:** Three-crate Basalt-inspired workspace (`browser-core`, `browser-widgets`, `browser-tui`), panic-safe terminal guard, async TEA event loop, day-one ANSI sanitizer.
+- **Phase 1:** Pure-Rust TLS `reqwest` fetcher, streaming size caps, charset decoding (`encoding_rs`), `scraper` HTML5-to-IR parser, and 10 real-world HTML fixtures.
+- **Phase 2:** `unicode-width` virtual-line layout engine, `LayoutCache`, adaptive narrow tables, horizontal code panning, and animated loading spinner.
+- **Phase 3:** Sequential link focus (`Tab`), Vimium prefix-free link hints (`f`), interactive `AddressBar` (`o`/`Ctrl+l`) with search fallback, `#fragment` jumps, back/forward history (`H`/`L`), and clipboard/external handoff.
+- **Phase 4:** Multi-tab `TabManager`/`TabBar`, collapsible `OutlinePane` (`b`), live in-page search (`/`), and reversible Reader Mode (`R`).
+- **Phase 5 (5A–5C):** HTML forms (`GET`/`POST`, masked passwords), session `CookieStore` (opt-in `0600` save), bounded LRU `HttpCache` (`Cache-Control`/`ETag`/`304`), and persistent JSONL bookmarks & global history with fuzzy `PickerModal`.
+- **Phase 6:** Layered TOML configuration, role-based theme presets (`default`/`dark`/`light`), `HelpModal` (`?`), auto-expiring `Toast` notifications, DCS/APC/BiDi sanitization, block-limit caps, CI workflow, and stripped release profile.

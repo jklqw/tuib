@@ -28,6 +28,7 @@ pub enum BindableAction {
     ExportMarkdown,
     ExportPlainText,
     DownloadTarget,
+    ToggleViewSource,
 }
 
 impl BindableAction {
@@ -48,6 +49,7 @@ impl BindableAction {
             BindableAction::ExportMarkdown => "Export page as Markdown",
             BindableAction::ExportPlainText => "Export page as Plain Text",
             BindableAction::DownloadTarget => "Download focused link or page",
+            BindableAction::ToggleViewSource => "Toggle HTML/XML View Source",
         }
     }
 }
@@ -86,6 +88,7 @@ pub struct KeybindingsConfig {
     pub export_markdown: Option<String>,
     pub export_text: Option<String>,
     pub download: Option<String>,
+    pub view_source: Option<String>,
 }
 
 /// Top-level TOML configuration loaded from `$XDG_CONFIG_HOME/tui-browser/config.toml`
@@ -309,6 +312,7 @@ impl AppConfig {
             ("export_markdown", self.keybindings.export_markdown.as_deref(), BindableAction::ExportMarkdown),
             ("export_text", self.keybindings.export_text.as_deref(), BindableAction::ExportPlainText),
             ("download", self.keybindings.download.as_deref(), BindableAction::DownloadTarget),
+            ("view_source", self.keybindings.view_source.as_deref(), BindableAction::ToggleViewSource),
         ];
 
         for (name, opt, action) in entries {
