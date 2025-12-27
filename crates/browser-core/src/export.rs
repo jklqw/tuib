@@ -83,6 +83,14 @@ pub fn to_markdown(doc: &Document) -> String {
                 let fence = choose_code_fence(content);
                 out.push_str(&format!("{fence}{info}\n{content}\n{fence}\n\n"));
             }
+            Block::MathBlock { raw, rendered } => {
+                let body = if raw.trim().is_empty() {
+                    rendered.as_str()
+                } else {
+                    raw.as_str()
+                };
+                out.push_str(&format!("$$\n{body}\n$$\n\n"));
+            }
             Block::Table { headers, rows } => {
                 let col_count = rows
                     .iter()
@@ -198,6 +206,14 @@ pub fn to_plain_text(doc: &Document) -> String {
             }
             Block::CodeBlock { content, .. } => {
                 for line in content.lines() {
+                    out.push_str("    ");
+                    out.push_str(line);
+                    out.push('\n');
+                }
+                out.push('\n');
+            }
+            Block::MathBlock { rendered, .. } => {
+                for line in rendered.lines() {
                     out.push_str("    ");
                     out.push_str(line);
                     out.push('\n');

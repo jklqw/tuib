@@ -774,7 +774,7 @@ fn remap_block_ids(block: &mut Block, link_offset: usize, field_offset: usize) {
         Block::FormControl { field_id } => {
             *field_id += field_offset;
         }
-        Block::CodeBlock { .. } | Block::Rule => {}
+        Block::CodeBlock { .. } | Block::MathBlock { .. } | Block::Rule => {}
     }
 }
 

@@ -7,6 +7,10 @@ use crate::{
     document::{Anchor, Block, Document, Heading, InlineSpan, Link, SpanStyle, fallback_title},
     forms::{Form, FormControlKind, FormField, FormMethod, SelectOption},
     github::try_parse_github_html,
+    math::{
+        MathSegment, extract_mathml_tex, format_subscript, format_superscript, render_mathml,
+        render_tex_display, render_tex_inline, split_math_segments,
+    },
     reader::is_reader_clutter_element,
     sanitize::{sanitize_inline_text, sanitize_terminal_text},
 };
@@ -165,72 +169,6 @@ fn collapse_inline_whitespace(input: &str) -> String {
     input.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Lightly normalizes inline LaTeX delimiters (like Codeforces `$$$...$$$`) into
-/// terminal-friendly Unicode symbols while leaving normal prose untouched.
-fn normalize_inline_math(input: &str) -> String {
-    if !input.contains("$$$") {
-        return input.to_string();
-    }
-    let mut out = String::with_capacity(input.len());
-    let mut rest = input;
-    while let Some(start) = rest.find("$$$") {
-        out.push_str(&rest[..start]);
-        let after_start = &rest[start + 3..];
-        if let Some(end) = after_start.find("$$$") {
-            let expr = &after_start[..end];
-            out.push_str(&pretty_latex_expr(expr));
-            rest = &after_start[end + 3..];
-        } else {
-            out.push_str(&rest[start..]);
-            return out;
-        }
-    }
-    out.push_str(rest);
-    out
-}
-
-fn pretty_latex_expr(expr: &str) -> String {
-    let mut s = expr.trim().to_string();
-    let pairs = [
-        ("\\le ", "≤ "),
-        ("\\le", "≤"),
-        ("\\leq", "≤"),
-        ("\\ge ", "≥ "),
-        ("\\ge", "≥"),
-        ("\\geq", "≥"),
-        ("\\ne ", "≠ "),
-        ("\\neq", "≠"),
-        ("\\times", "×"),
-        ("\\cdot", "·"),
-        ("\\dots", "…"),
-        ("\\ldots", "…"),
-        ("\\cdots", "⋯"),
-        ("\\infty", "∞"),
-        ("\\pm", "±"),
-        ("\\to", "→"),
-        ("\\rightarrow", "→"),
-        ("\\leftarrow", "←"),
-        ("\\in ", "∈ "),
-        ("\\notin", "∉"),
-        ("\\sum", "∑"),
-        ("\\prod", "∏"),
-        ("\\sqrt", "√"),
-        ("\\lfloor", "⌊"),
-        ("\\rfloor", "⌋"),
-        ("\\lceil", "⌈"),
-        ("\\rceil", "⌉"),
-        ("\\,", " "),
-        ("\\;", " "),
-        ("\\!", ""),
-    ];
-    for (pat, rep) in pairs {
-        if s.contains(pat) {
-            s = s.replace(pat, rep);
-        }
-    }
-    s
-}
-
 #[derive(Debug, Clone, Default)]
 struct InlineCtx {
     style: SpanStyle,
@@ -250,8 +188,7 @@ impl InlineBuilder {
     }
 
     fn push_text(&mut self, raw: &str, style: &SpanStyle, link_id: Option<usize>) {
-        let math_clean = normalize_inline_math(raw);
-        let clean = sanitize_inline_text(&math_clean);
+        let clean = sanitize_inline_text(raw);
         let starts_ws = clean.chars().next().is_some_and(char::is_whitespace);
         let ends_ws = clean.chars().last().is_some_and(char::is_whitespace);
 
@@ -497,7 +434,103 @@ impl DomWalker {
         }
 
         let tag = el.value().name().to_ascii_lowercase();
+
+        // KaTeX wrappers (`.katex-display` / `.katex`) and MathJax v2/v3 containers:
+        if has_class_ci(el, "katex-display") {
+            if let Some((raw, rendered)) = extract_katex_or_mathml(el, true) {
+                self.flush_paragraph();
+                self.blocks.push(Block::MathBlock { raw, rendered });
+                return;
+            }
+        } else if has_class_ci(el, "katex")
+            && let Some((_, rendered)) = extract_katex_or_mathml(el, false)
+        {
+            let mut math_style = ctx.style;
+            math_style.math = true;
+            self.inline.push_text(&rendered, &math_style, ctx.link_id);
+            return;
+        }
+
         match tag.as_str() {
+            "script" => {
+                if let Some((is_display, tex)) = extract_math_script(el) {
+                    if is_display {
+                        let rendered = render_tex_display(&tex);
+                        if !rendered.is_empty() {
+                            self.flush_paragraph();
+                            self.blocks.push(Block::MathBlock { raw: tex, rendered });
+                        }
+                    } else {
+                        let rendered = render_tex_inline(&tex);
+                        if !rendered.is_empty() {
+                            let mut math_style = ctx.style;
+                            math_style.math = true;
+                            self.inline.push_text(&rendered, &math_style, ctx.link_id);
+                        }
+                    }
+                }
+            }
+            "math" => {
+                let is_display = el
+                    .value()
+                    .attr("display")
+                    .is_some_and(|d| d.trim().eq_ignore_ascii_case("block"));
+                let raw = extract_mathml_tex(el).unwrap_or_default();
+                let rendered = render_mathml(el, is_display);
+                if !rendered.is_empty() {
+                    if is_display {
+                        self.flush_paragraph();
+                        self.blocks.push(Block::MathBlock { raw, rendered });
+                    } else {
+                        let mut math_style = ctx.style;
+                        math_style.math = true;
+                        self.inline.push_text(&rendered, &math_style, ctx.link_id);
+                    }
+                }
+            }
+            "mjx-container" => {
+                let is_display = el
+                    .value()
+                    .attr("display")
+                    .is_some_and(|d| d.trim().eq_ignore_ascii_case("true") || d.trim().eq_ignore_ascii_case("block"));
+                if let Some((raw, rendered)) = extract_katex_or_mathml(el, is_display) {
+                    if is_display {
+                        self.flush_paragraph();
+                        self.blocks.push(Block::MathBlock { raw, rendered });
+                    } else {
+                        let mut math_style = ctx.style;
+                        math_style.math = true;
+                        self.inline.push_text(&rendered, &math_style, ctx.link_id);
+                    }
+                }
+            }
+            "math-renderer" => {
+                let is_display = el
+                    .value()
+                    .attr("data-display")
+                    .is_some_and(|d| d.trim().eq_ignore_ascii_case("block"))
+                    || el.value().attr("display").is_some_and(|d| d.trim().eq_ignore_ascii_case("block"));
+                let raw_text: String = el.text().collect();
+                let trimmed = raw_text.trim();
+                let (tex, detected_display) = strip_outer_math_delimiters(trimmed);
+                if is_display || detected_display {
+                    let rendered = render_tex_display(tex);
+                    if !rendered.is_empty() {
+                        self.flush_paragraph();
+                        self.blocks.push(Block::MathBlock {
+                            raw: tex.to_string(),
+                            rendered,
+                        });
+                    }
+                } else {
+                    let rendered = render_tex_inline(tex);
+                    if !rendered.is_empty() {
+                        let mut math_style = ctx.style;
+                        math_style.math = true;
+                        self.inline.push_text(&rendered, &math_style, ctx.link_id);
+                    }
+                }
+            }
             "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
                 self.flush_paragraph();
                 let level = tag.as_bytes()[1].saturating_sub(b'0').clamp(1, 6);
@@ -767,11 +800,7 @@ impl DomWalker {
                 let raw: String = el.text().collect();
                 let clean = collapse_inline_whitespace(&sanitize_inline_text(&raw));
                 if !clean.is_empty() {
-                    let formatted = if clean.chars().count() > 1 {
-                        format!("^({clean})")
-                    } else {
-                        format!("^{clean}")
-                    };
+                    let formatted = format_superscript(&clean);
                     self.inline
                         .push_literal_adjacent(&formatted, ctx.style, ctx.link_id);
                 }
@@ -780,11 +809,7 @@ impl DomWalker {
                 let raw: String = el.text().collect();
                 let clean = collapse_inline_whitespace(&sanitize_inline_text(&raw));
                 if !clean.is_empty() {
-                    let formatted = if clean.chars().count() > 1 {
-                        format!("_({clean})")
-                    } else {
-                        format!("_{clean}")
-                    };
+                    let formatted = format_subscript(&clean);
                     self.inline
                         .push_literal_adjacent(&formatted, ctx.style, ctx.link_id);
                 }
@@ -978,7 +1003,28 @@ impl DomWalker {
         for child in el.children() {
             match child.value() {
                 Node::Text(text) => {
-                    self.inline.push_text(text, &ctx.style, ctx.link_id);
+                    if ctx.style.code {
+                        self.inline.push_text(text, &ctx.style, ctx.link_id);
+                    } else {
+                        for seg in split_math_segments(text) {
+                            match seg {
+                                MathSegment::Text(t) => {
+                                    self.inline.push_text(&t, &ctx.style, ctx.link_id);
+                                }
+                                MathSegment::Inline { rendered, .. } => {
+                                    let mut math_style = ctx.style.clone();
+                                    math_style.math = true;
+                                    self.inline.push_text(&rendered, &math_style, ctx.link_id);
+                                }
+                                MathSegment::Display { raw, rendered } => {
+                                    self.flush_paragraph();
+                                    if !self.at_block_limit() {
+                                        self.blocks.push(Block::MathBlock { raw, rendered });
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
                 Node::Element(_) => {
                     if let Some(child_el) = ElementRef::wrap(child) {
@@ -1124,7 +1170,21 @@ impl DomWalker {
         for child in el.children() {
             match child.value() {
                 Node::Text(text) => {
-                    out.push_text(text, &ctx.style, ctx.link_id);
+                    if ctx.style.code {
+                        out.push_text(text, &ctx.style, ctx.link_id);
+                    } else {
+                        for seg in split_math_segments(text) {
+                            match seg {
+                                MathSegment::Text(t) => out.push_text(&t, &ctx.style, ctx.link_id),
+                                MathSegment::Inline { rendered, .. }
+                                | MathSegment::Display { rendered, .. } => {
+                                    let mut math_style = ctx.style.clone();
+                                    math_style.math = true;
+                                    out.push_text(&rendered, &math_style, ctx.link_id);
+                                }
+                            }
+                        }
+                    }
                 }
                 Node::Element(_) => {
                     let Some(child_el) = ElementRef::wrap(child) else {
@@ -1133,8 +1193,43 @@ impl DomWalker {
                     if self.should_skip(child_el, depth) {
                         continue;
                     }
+                    if (has_class_ci(child_el, "katex") || has_class_ci(child_el, "katex-display"))
+                        && let Some((_, rendered)) = extract_katex_or_mathml(child_el, false)
+                    {
+                        let mut math_style = ctx.style.clone();
+                        math_style.math = true;
+                        out.push_text(&rendered, &math_style, ctx.link_id);
+                        continue;
+                    }
                     let tag = child_el.value().name().to_ascii_lowercase();
                     match tag.as_str() {
+                        "script" => {
+                            if let Some((_, tex)) = extract_math_script(child_el) {
+                                let rendered = render_tex_inline(&tex);
+                                if !rendered.is_empty() {
+                                    let mut math_style = ctx.style.clone();
+                                    math_style.math = true;
+                                    out.push_text(&rendered, &math_style, ctx.link_id);
+                                }
+                            }
+                        }
+                        "math" | "mjx-container" => {
+                            if let Some((_, rendered)) = extract_katex_or_mathml(child_el, false) {
+                                let mut math_style = ctx.style.clone();
+                                math_style.math = true;
+                                out.push_text(&rendered, &math_style, ctx.link_id);
+                            }
+                        }
+                        "math-renderer" => {
+                            let raw_text: String = child_el.text().collect();
+                            let (tex, _) = strip_outer_math_delimiters(raw_text.trim());
+                            let rendered = render_tex_inline(tex);
+                            if !rendered.is_empty() {
+                                let mut math_style = ctx.style.clone();
+                                math_style.math = true;
+                                out.push_text(&rendered, &math_style, ctx.link_id);
+                            }
+                        }
                         "br" => {
                             if !out.is_empty() {
                                 out.pending_space = true;
@@ -1159,11 +1254,7 @@ impl DomWalker {
                             let raw: String = child_el.text().collect();
                             let clean = collapse_inline_whitespace(&sanitize_inline_text(&raw));
                             if !clean.is_empty() {
-                                let formatted = if clean.chars().count() > 1 {
-                                    format!("^({clean})")
-                                } else {
-                                    format!("^{clean}")
-                                };
+                                let formatted = format_superscript(&clean);
                                 out.push_literal_adjacent(
                                     &formatted,
                                     ctx.style.clone(),
@@ -1175,11 +1266,7 @@ impl DomWalker {
                             let raw: String = child_el.text().collect();
                             let clean = collapse_inline_whitespace(&sanitize_inline_text(&raw));
                             if !clean.is_empty() {
-                                let formatted = if clean.chars().count() > 1 {
-                                    format!("_({clean})")
-                                } else {
-                                    format!("_{clean}")
-                                };
+                                let formatted = format_subscript(&clean);
                                 out.push_literal_adjacent(
                                     &formatted,
                                     ctx.style.clone(),
@@ -1563,10 +1650,13 @@ fn detect_lang_class(el: ElementRef<'_>) -> Option<String> {
 pub(crate) fn should_skip_element(el: ElementRef<'_>) -> bool {
     let val = el.value();
     let tag = val.name().to_ascii_lowercase();
+    if tag == "script" {
+        return !is_math_tex_script(el);
+    }
+
     if matches!(
         tag.as_str(),
-        "script"
-            | "style"
+        "style"
             | "noscript"
             | "svg"
             | "template"
@@ -1582,6 +1672,7 @@ pub(crate) fn should_skip_element(el: ElementRef<'_>) -> bool {
             | "video"
             | "canvas"
             | "dialog"
+            | "mjx-math"
     ) {
         return true;
     }
@@ -1612,6 +1703,9 @@ pub(crate) fn should_skip_element(el: ElementRef<'_>) -> bool {
                 | "roundbox-rb"
                 | "js-menu-content"
                 | "show-on-focus"
+                | "katex-html"
+                | "mathjax_preview"
+                | "mjx_assistive_mathml_hide"
         ) {
             return true;
         }
@@ -1667,6 +1761,62 @@ fn collect_link_text_from_block<'a>(block: &'a Block, link_id: usize, out: &mut 
                 }
             }
         }
-        Block::CodeBlock { .. } | Block::FormControl { .. } | Block::Rule => {}
+        Block::CodeBlock { .. } | Block::MathBlock { .. } | Block::FormControl { .. } | Block::Rule => {}
     }
+}
+
+fn is_math_tex_script(el: ElementRef<'_>) -> bool {
+    el.value()
+        .attr("type")
+        .is_some_and(|t| t.trim().to_ascii_lowercase().starts_with("math/tex"))
+}
+
+fn extract_math_script(el: ElementRef<'_>) -> Option<(bool, String)> {
+    let type_attr = el.value().attr("type")?.trim().to_ascii_lowercase();
+    if !type_attr.starts_with("math/tex") {
+        return None;
+    }
+    let is_display = type_attr.contains("mode=display");
+    let raw: String = el.text().collect();
+    let trimmed = raw.trim().to_string();
+    (!trimmed.is_empty()).then_some((is_display, trimmed))
+}
+
+fn has_class_ci(el: ElementRef<'_>, needle: &str) -> bool {
+    el.value()
+        .classes()
+        .any(|c| c.eq_ignore_ascii_case(needle))
+}
+
+fn extract_katex_or_mathml(el: ElementRef<'_>, display: bool) -> Option<(String, String)> {
+    if el.value().name().eq_ignore_ascii_case("math") {
+        let raw = extract_mathml_tex(el).unwrap_or_default();
+        let rendered = render_mathml(el, display);
+        return (!rendered.is_empty()).then_some((raw, rendered));
+    }
+    let math_sel = Selector::parse("math").expect("static selector");
+    if let Some(math_el) = el.select(&math_sel).next() {
+        let raw = extract_mathml_tex(math_el).unwrap_or_default();
+        let rendered = render_mathml(math_el, display);
+        if !rendered.is_empty() {
+            return Some((raw, rendered));
+        }
+    }
+    None
+}
+
+fn strip_outer_math_delimiters(s: &str) -> (&str, bool) {
+    if let Some(inner) = s.strip_prefix("$$").and_then(|r| r.strip_suffix("$$")) {
+        return (inner.trim(), true);
+    }
+    if let Some(inner) = s.strip_prefix("\\[").and_then(|r| r.strip_suffix("\\]")) {
+        return (inner.trim(), true);
+    }
+    if let Some(inner) = s.strip_prefix("\\(").and_then(|r| r.strip_suffix("\\)")) {
+        return (inner.trim(), false);
+    }
+    if let Some(inner) = s.strip_prefix('$').and_then(|r| r.strip_suffix('$')) {
+        return (inner.trim(), false);
+    }
+    (s.trim(), false)
 }

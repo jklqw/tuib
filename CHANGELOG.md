@@ -2,6 +2,16 @@
 
 All notable milestones of `tui-browser`, organized by incremental development phase.
 
+## [1.2.0] — MathJax, KaTeX, LaTeX & MathML Equation Rendering
+- **Zero-Dependency TeX-to-Unicode Math Engine (`browser-core::math`):** Renders fractions (`\frac`), binomials (`\binom`), roots (`\sqrt[n]{x}`), Unicode superscripts & subscripts (`2¹⁰`, `aᵢ`, `xᵢ₊₁`), Greek letters, blackboard bold (`ℝ`, `ℤ`, `ℕ`), relations/operators/arrows/sets/calculus symbols, `\pmod`, accents, and multi-line `cases` / `pmatrix` / `bmatrix` / `align` environments.
+- **Full MathJax, KaTeX, GitHub Math & MathML Support (`html.rs`):**
+  - Inline & display delimiters: `$$$$$$...$$$$$$`, `$$$...$$$`, `$$...$$`, `\[...\]`, `\(...\)`, and currency-safe `$...$` (`$5 and $10` untouched).
+  - MathJax v2 `<script type="math/tex">` and `<script type="math/tex; mode=display">` extraction.
+  - MathJax v3 SSR `<mjx-container>` (using `<mjx-assistive-mml>` while skipping raw `<mjx-math>` SVG glyphs).
+  - KaTeX `.katex` / `.katex-display` (extracting `<annotation encoding="application/x-tex">` and skipping duplicate `.katex-html`).
+  - GitHub `<math-renderer>` and pure MathML (`<math>`, `<mfrac>`, `<msup>`, `<msub>`, `<msqrt>`, `<mroot>`).
+- **Styled Display Math (`Block::MathBlock` & `SpanStyle.math`):** Display equations render in dedicated horizontally-pannable `║` math blocks and export back to clean `$$...$$` Markdown.
+
 ## [1.1.0] — Website Compatibility (Codeforces), Cloudflare Verification & Native GitHub Support
 - **Horizontal NavBars & Improved Multi-Column Tables:** Added `Block::NavBar` for menus, breadcrumbs, language choosers, and pagination strips (fixing vertical link stacking on sites like Codeforces.com), improved 4–10 column grid tables with horizontal panning instead of premature vertical card collapse, fixed anchor link-ID reservation & `aria-label`/`title` icon-link fallbacks, added `<td>` nested `<div>` whitespace separation, same-row Vimium hint collision avoidance, and `<sup>`/`<sub>`/`$$$...$$$` math readability.
 - **Cloudflare & Anti-Bot Verification (`V` modal & `--import-cookies`):** Added automatic challenge detection (`cf-mitigated: challenge`, Turnstile/JS interstitials, DDoS-Guard, generic WAF) showing an actionable verification page + interactive `VerifyModal` (`V`) supporting DevTools **"Copy as cURL"** (importing both `cf_clearance` cookies AND matching per-host `User-Agent`/headers), raw `Cookie:` headers, bare tokens, `@cookies.txt` Netscape imports, and `Ctrl+v` clipboard paste.

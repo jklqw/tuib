@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><title>MathJax &amp; KaTeX Showcase</title></head>
+<body>
+  <h1>Quadratic &amp; Series Equations</h1>
+
+  <p>Inline MathJax: \(x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}\) and single-dollar $e^{i\pi} + 1 = 0$.</p>
+  <p>Currency guard: Tickets cost $5 and $10 (not math).</p>
+
+  <p>Display double-dollar:</p>
+  <p>$$\sum_{k=1}^{n} k = \frac{n(n+1)}{2}$$</p>
+
+  <h2>MathJax v2 Script Tags</h2>
+  <p>Inline script: <script type="math/tex">\binom{n}{k} \equiv 1 \pmod{p}</script></p>
+  <script type="math/tex; mode=display">f(n) = \begin{cases} 1 & n = 0 \\ n \cdot f(n-1) & n > 0 \end{cases}</script>
+
+  <h2>MathJax v3 SSR &amp; KaTeX</h2>
+  <p>
+    KaTeX inline:
+    <span class="katex">
+      <span class="katex-mathml"><math><semantics><annotation encoding="application/x-tex">\forall x \in \mathbb{R}, x^2 \ge 0</annotation></semantics></math></span>
+      <span class="katex-html" aria-hidden="true">DUPLICATE_VISUAL_NOISE</span>
+    </span>
+  </p>
+  <mjx-container display="true">
+    <mjx-math>RAW_SVG_NOISE</mjx-math>
+    <mjx-assistive-mml>
+      <math display="block"><msup><mi>a</mi><mn>2</mn></msup><mo>+</mo><msup><mi>b</mi><mn>2</mn></msup><mo>=</mo><msup><mi>c</mi><mn>2</mn></msup></math>
+    </mjx-assistive-mml>
+  </mjx-container>
+
+  <h2>GitHub Math Renderer</h2>
+  <p>GitHub inline: <math-renderer>$\sqrt[3]{27} = 3$</math-renderer></p>
+</body>
+</html>

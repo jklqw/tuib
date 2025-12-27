@@ -1,4 +1,4 @@
-# tui-browser (v1.1.0)
+# tui-browser (v1.2.0)
 
 A lightweight, fast, keyboard-first (with optional mouse support) terminal web browser in Rust inspired by Basalt's clean three-crate architecture.
 
@@ -9,6 +9,10 @@ A lightweight, fast, keyboard-first (with optional mouse support) terminal web b
 | `crates/browser-core` | Pure domain logic with **zero UI/terminal dependencies**: pure-Rust TLS HTTP/file fetcher + streaming downloads (`reqwest`), session `CookieStore`, bounded LRU `HttpCache` (`Cache-Control` / `ETag` / `304`), HTML5-to-IR parser (`scraper`), native RSS 2.0 & Atom feed parser (`feed.rs`), forms (`GET`/`POST`), reversible heuristic Reader Mode & View Source, Markdown/Plain-Text exporter (`export.rs`), open-tabs `SessionSnapshot` (`session.rs`), persistent JSONL bookmarks & history (`0600` perms), fuzzy search, and ANSI/DCS/BiDi sanitizer. |
 | `crates/browser-widgets` | Reusable `ratatui` widgets with unified role-based `Theme` styling and mouse hit-testing: `unicode-width` `DocumentLayout` & `LayoutCache`, `DocumentView`, `TabBar`, collapsible `OutlinePane`, `AddressBar`, `StatusBar`, `PickerModal`, `HelpModal`, `Toast`, and Vimium link hints. |
 | `crates/browser-tui` | Binary shell: async Elm-style (TEA) event loop, panic-safe terminal & mouse lifecycle guard, `TabManager` with session restore, layered TOML config + CLI overrides, custom keybinding validation, built-in `about:*` pages, and shell-free OS handoff. |
+
+## What's New in `v1.2.0`
+
+- **MathJax, KaTeX, LaTeX & MathML Rendering (`browser-core::math`):** Zero-JS, zero-extra-dependency TeX & MathML renderer supporting MathJax v2 (`<script type="math/tex">`), MathJax v3 SSR (`<mjx-container>`), KaTeX (`.katex` / `.katex-display` deduplication), GitHub `<math-renderer>`, Wikipedia `<math>` / MathML, Codeforces `$$$...$$$` / `$$$$$$...$$$$$$`, and standard `\(...\)` / `\[...\]` / `$$...$$` / currency-safe `$...$`. Renders Unicode superscripts/subscripts (`2¹⁰`, `aᵢ`), Greek, blackboard bold (`ℝ`, `ℤ`), fractions, roots, binomials, and multi-line `cases`/matrices in styled `║` display blocks.
 
 ## What's New in `v1.1.0`
 

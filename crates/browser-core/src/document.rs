@@ -15,6 +15,7 @@ pub struct SpanStyle {
     pub bold: bool,
     pub italic: bool,
     pub code: bool,
+    pub math: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,6 +67,17 @@ impl InlineSpan {
         }
     }
 
+    pub fn math(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            style: SpanStyle {
+                math: true,
+                ..Default::default()
+            },
+            link_id: None,
+        }
+    }
+
     pub fn link(text: impl Into<String>, link_id: usize) -> Self {
         Self {
             text: text.into(),
@@ -91,6 +103,11 @@ pub enum Block {
     CodeBlock {
         lang: Option<String>,
         content: String,
+    },
+    /// Display math equation (MathJax, KaTeX, LaTeX, or MathML).
+    MathBlock {
+        raw: String,
+        rendered: String,
     },
     Table {
         headers: Vec<Vec<InlineSpan>>,
@@ -209,7 +226,7 @@ impl Document {
                     fragment: Some("top".to_string()),
                 },
                 Block::Paragraph(vec![
-                    InlineSpan::bold("v1.1.0 ready: "), InlineSpan::plain("horizontal nav bars & Codeforces-friendly tables/math, Cloudflare verification modal ("), InlineSpan::code("V"), InlineSpan::plain("), native GitHub repo/blob/issue/GFM rendering, RSS/Atom feeds, Reader Mode ("), InlineSpan::code("R"), InlineSpan::plain("), View Source ("), InlineSpan::code("v"), InlineSpan::plain("), and mouse support."),
+                    InlineSpan::bold("v1.2.0 ready: "), InlineSpan::plain("MathJax / KaTeX / LaTeX / MathML equation rendering ("), InlineSpan::math("∑ᵢ₌₁ⁿ i = n(n+1)/2"), InlineSpan::plain("), horizontal nav bars & Codeforces tables, Cloudflare verification ("), InlineSpan::code("V"), InlineSpan::plain("), native GitHub support, RSS/Atom feeds, and mouse support."),
                 ]),
                 Block::FormControl { field_id: 0 },
                 Block::FormControl { field_id: 1 },
@@ -793,6 +810,9 @@ impl Document {
                     let lang_label = lang.as_deref().unwrap_or("plain");
                     let lines = content.lines().count();
                     out.push_str(&format!("  [{idx}] CODE ({lang_label}, {lines} lines)\n"));
+                }
+                Block::MathBlock { rendered, .. } => {
+                    out.push_str(&format!("  [{idx}] MATH: {rendered}\n"));
                 }
                 Block::Table { headers, rows } => {
                     out.push_str(&format!(

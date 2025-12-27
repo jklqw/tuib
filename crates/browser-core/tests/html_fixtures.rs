@@ -469,8 +469,8 @@ fn codeforces_menus_render_horizontally_and_table_cells_keep_spacing() {
     let p_sum = p_doc.debug_summary();
     assert!(p_sum.contains("1 ≤ w ≤ 100"));
     assert!(p_sum.contains("w ≠ 2"));
-    assert!(p_sum.contains("2^(30)"));
-    assert!(p_sum.contains("a_i"));
+    assert!(p_sum.contains("2³⁰"));
+    assert!(p_sum.contains("aᵢ"));
 }
 
 #[test]
@@ -516,4 +516,42 @@ fn github_repo_blob_and_issue_pages_extract_cleanly() {
     assert!(issue_sum.contains("State: Open"));
     assert!(issue_sum.contains("collapsible heading outline sidebar"));
     assert!(issue_sum.contains("Implemented in basalt-widgets!"));
+}
+
+#[test]
+fn renders_mathjax_v2_v3_katex_github_math_and_mathml_without_duplication() {
+    let url = Url::parse("https://math.example.org/notes").unwrap();
+    let doc = parse_html(&fixture("mathjax.html"), Some(&url));
+    let summary = doc.debug_summary();
+
+    // Inline \(...\), $...$, and currency preservation
+    assert!(summary.contains("(-b ± √(b² - 4ac))/2a"));
+    assert!(summary.contains("eⁱ^π + 1 = 0") || summary.contains("e^(iπ) + 1 = 0"));
+    assert!(summary.contains("Tickets cost $5 and $10 (not math)."));
+
+    // Display $$...$$
+    assert!(summary.contains("∑ₖ₌₁ⁿ k = (n(n+1))/2"));
+
+    // MathJax v2 <script type="math/tex"> inline & display
+    assert!(summary.contains("C(n, k) ≡ 1 (mod p)"));
+    assert!(summary.contains("⎧ 1, n = 0"));
+
+    // KaTeX deduplicates .katex-html
+    assert!(summary.contains("∀ x ∈ ℝ, x² ≥ 0"));
+    assert!(!summary.contains("DUPLICATE_VISUAL_NOISE"));
+
+    // MathJax v3 SSR <mjx-container> skips mjx-math noise and renders assistive MathML
+    assert!(summary.contains("a² + b² = c²"));
+    assert!(!summary.contains("RAW_SVG_NOISE"));
+
+    // GitHub <math-renderer>
+    assert!(summary.contains("³√27 = 3"));
+
+    // Display blocks produce Block::MathBlock
+    let math_blocks = doc
+        .blocks
+        .iter()
+        .filter(|b| matches!(b, Block::MathBlock { .. }))
+        .count();
+    assert!(math_blocks >= 3, "expected at least 3 display MathBlocks");
 }

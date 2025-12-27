@@ -459,6 +459,23 @@ impl<'t> LayoutBuilder<'t> {
                 self.wrap_pieces(&styled, bar, bar);
                 self.push_blank_line();
             }
+            DocBlock::MathBlock { rendered, .. } => {
+                let border_style = Style::default().fg(self.theme.accent);
+                let math_style = Style::default()
+                    .fg(self.theme.heading_3)
+                    .add_modifier(Modifier::BOLD);
+                for math_line in rendered.lines() {
+                    let mut vline = VirtualLine {
+                        spans: Vec::new(),
+                        width: 0,
+                        scrollable_x: true,
+                    };
+                    vline.push_span(VirtualSpan::new("  ║  ", border_style, None));
+                    vline.push_span(VirtualSpan::new(math_line, math_style, None));
+                    self.lines.push(vline);
+                }
+                self.push_blank_line();
+            }
             DocBlock::CodeBlock { lang, content } => {
                 let border_style = Style::default().fg(self.theme.border);
                 let code_style = Style::default().fg(self.theme.code);
@@ -1136,6 +1153,9 @@ fn resolve_span_style(span: &InlineSpan, base: Style, theme: &Theme) -> Style {
     }
     if span.style.code {
         style = style.fg(theme.code);
+    }
+    if span.style.math {
+        style = style.fg(theme.heading_3);
     }
     if span.link_id.is_some() {
         style = style.fg(theme.link).add_modifier(Modifier::UNDERLINED);

@@ -112,19 +112,18 @@ pub fn detect_challenge(
         });
     }
 
-    if server.contains("ddos-guard")
+    if (server.contains("ddos-guard")
         || lower.contains("ddos-guard")
-        || lower.contains("check.ddos-guard.net")
+        || lower.contains("check.ddos-guard.net"))
+        && (matches!(status, 403 | 503) || lower.contains("checking your browser"))
     {
-        if matches!(status, 403 | 503) || lower.contains("checking your browser") {
-            return Some(ChallengeInfo {
-                provider: ChallengeProvider::DdosGuard,
-                status,
-                url: url.clone(),
-                ray_id,
-                detail: "DDoS-Guard browser verification challenge detected.".to_string(),
-            });
-        }
+        return Some(ChallengeInfo {
+            provider: ChallengeProvider::DdosGuard,
+            status,
+            url: url.clone(),
+            ray_id,
+            detail: "DDoS-Guard browser verification challenge detected.".to_string(),
+        });
     }
 
     if matches!(status, 403 | 429 | 503)

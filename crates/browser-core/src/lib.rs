@@ -9,6 +9,7 @@ pub mod forms;
 pub mod github;
 pub mod html;
 pub mod http;
+pub mod math;
 pub mod navigation;
 pub mod reader;
 pub mod sanitize;
@@ -47,6 +48,10 @@ pub use html::{
 pub use http::{
     ContentType, DEFAULT_MAX_DOWNLOAD_BYTES, DEFAULT_MAX_RESPONSE_BYTES, FetchResponse, HttpClient,
     HttpConfig, LoadResult, VerificationSummary,
+};
+pub use math::{
+    MathSegment, extract_mathml_tex, format_subscript, format_superscript, render_mathml,
+    render_tex_display, render_tex_inline, split_math_segments,
 };
 pub use navigation::{
     DEFAULT_SEARCH_ENGINE_TEMPLATE, History, HistoryEntry, is_same_document_url,
