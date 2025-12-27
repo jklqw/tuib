@@ -10,8 +10,8 @@ mod terminal;
 use std::{collections::HashMap, io, path::PathBuf, process::ExitCode, time::Duration};
 
 use browser_core::{
-    BookmarkStore, CacheConfig, Document, ExportFormat, GlobalHistoryStore, HttpClient, HttpConfig,
-    SessionSnapshot, export_document, normalize_target, parse_verification_input,
+    BookmarkStore, CacheConfig, CdpConfig, Document, ExportFormat, GlobalHistoryStore, HttpClient,
+    HttpConfig, SessionSnapshot, export_document, normalize_target, parse_verification_input,
     sanitize_filename, unique_output_path, write_export_file,
 };
 use browser_widgets::{DocumentLayout, Theme, ThemePreset, ToastLevel};
@@ -103,12 +103,22 @@ async fn main() -> ExitCode {
         ..Default::default()
     };
 
+    let cdp_config = CdpConfig {
+        auto_solve: cli.auto_cdp || cfg.cdp_auto,
+        binary: cli.cdp_binary.clone().or(cfg.cdp_binary.clone()),
+        profile_dir: Some(storage_paths.data_dir.join("cdp-profile")),
+        headless: !(cli.cdp_visible || cfg.cdp_visible),
+        timeout: Duration::from_secs(cfg.cdp_timeout_secs.max(5)),
+        solver_url: cli.solver_url.clone().or(cfg.challenge_solver_url.clone()),
+    };
+
     let http_config = HttpConfig {
         user_agent: cfg.user_agent,
         request_timeout: Duration::from_secs(timeout_secs),
         max_response_bytes: max_bytes,
         cache: cache_config,
         cookie_file: cookie_file.clone(),
+        cdp: cdp_config,
         ..Default::default()
     };
 
@@ -618,6 +628,43 @@ fn spawn_command(
                     ))));
                 }
             });
+        }
+        Command::SolveWithCdp {
+            tab_id,
+            request_id,
+            url,
+            visible,
+        } => {
+            if let Some(old) = in_flight.remove(&tab_id) {
+                old.abort();
+            }
+            let client = client.clone();
+            let target_str = url.to_string();
+            info!(tab_id, request_id, url = %url, visible, "starting CDP verification");
+            let handle = tokio::spawn(async move {
+                match client.solve_with_cdp(&url, Some(visible)).await {
+                    Ok((res, summary)) => {
+                        let _ = tx.send(Event::App(AppEvent::PageLoaded {
+                            tab_id,
+                            request_id,
+                            document: Box::new(res.document),
+                            from_cache: false,
+                            revalidated: false,
+                            challenge: None,
+                        }));
+                        let _ = tx.send(Event::App(AppEvent::StatusNote(summary)));
+                    }
+                    Err(err) => {
+                        let _ = tx.send(Event::App(AppEvent::LoadFailed {
+                            tab_id,
+                            request_id,
+                            target: target_str,
+                            error: format!("CDP verification failed: {err}"),
+                        }));
+                    }
+                }
+            });
+            in_flight.insert(tab_id, handle);
         }
         Command::ApplyVerification {
             tab_id,

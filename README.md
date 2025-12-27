@@ -1,4 +1,4 @@
-# tui-browser (v1.2.0)
+# tui-browser (v1.3.0)
 
 A lightweight, fast, keyboard-first (with optional mouse support) terminal web browser in Rust inspired by Basalt's clean three-crate architecture.
 
@@ -9,6 +9,12 @@ A lightweight, fast, keyboard-first (with optional mouse support) terminal web b
 | `crates/browser-core` | Pure domain logic with **zero UI/terminal dependencies**: pure-Rust TLS HTTP/file fetcher + streaming downloads (`reqwest`), session `CookieStore`, bounded LRU `HttpCache` (`Cache-Control` / `ETag` / `304`), HTML5-to-IR parser (`scraper`), native RSS 2.0 & Atom feed parser (`feed.rs`), forms (`GET`/`POST`), reversible heuristic Reader Mode & View Source, Markdown/Plain-Text exporter (`export.rs`), open-tabs `SessionSnapshot` (`session.rs`), persistent JSONL bookmarks & history (`0600` perms), fuzzy search, and ANSI/DCS/BiDi sanitizer. |
 | `crates/browser-widgets` | Reusable `ratatui` widgets with unified role-based `Theme` styling and mouse hit-testing: `unicode-width` `DocumentLayout` & `LayoutCache`, `DocumentView`, `TabBar`, collapsible `OutlinePane`, `AddressBar`, `StatusBar`, `PickerModal`, `HelpModal`, `Toast`, and Vimium link hints. |
 | `crates/browser-tui` | Binary shell: async Elm-style (TEA) event loop, panic-safe terminal & mouse lifecycle guard, `TabManager` with session restore, layered TOML config + CLI overrides, custom keybinding validation, built-in `about:*` pages, and shell-free OS handoff. |
+
+## What's New in `v1.3.0`
+
+- **Built-In Headless Chromium CDP Verification (`browser-core::cdp`):** Zero-dependency pure-Rust RFC 6455 WebSocket + Chrome DevTools Protocol client that drives a locally installed Chromium/Chrome/Brave/Edge directly (no Playwright, no Puppeteer, no external service required). Launches with `--headless=new --disable-blink-features=AutomationControlled`, keeps a persistent `0700` profile, avoids `Runtime.enable`, polls `DOM.getOuterHTML` + `Network.getAllCookies`, and renders the cleared page immediately while importing `cf_clearance` and the matching `Chrome/` User-Agent.
+  - Press **`gV`** (or **`V`** → **`Ctrl+a`**) on any challenged page to verify automatically in headless mode, or **`V`** → **`Ctrl+i`** for a visible Chromium window when a strict Turnstile checkbox requires a click.
+  - Enable automatic fallback via `--auto-cdp` or `cdp_auto = true` in `config.toml`, or point `--solver-url` / `challenge_solver_url` at a local FlareSolverr proxy.
 
 ## What's New in `v1.2.0`
 

@@ -265,6 +265,12 @@ pub enum Command {
         url: Url,
         raw_input: String,
     },
+    SolveWithCdp {
+        tab_id: u64,
+        request_id: u64,
+        url: Url,
+        visible: bool,
+    },
 }
 
 #[derive(Debug)]
@@ -371,8 +377,11 @@ pub enum Message {
         col: u16,
         row: u16,
     },
-    // Service Verification (Cloudflare / WAF — Phase 9)
+    // Service Verification (Cloudflare / WAF — Phase 9 & 10 CDP)
     OpenVerifyModal,
+    AutoVerifyCdp {
+        visible: bool,
+    },
     VerifyChar(char),
     VerifyBackspace,
     VerifyClear,
@@ -1191,6 +1200,8 @@ fn map_form_input_key(key: KeyEvent) -> Message {
 fn map_verify_key(key: KeyEvent) -> Message {
     if key.modifiers.contains(KeyModifiers::CONTROL) {
         return match key.code {
+            KeyCode::Char('a') => Message::AutoVerifyCdp { visible: false },
+            KeyCode::Char('i') => Message::AutoVerifyCdp { visible: true },
             KeyCode::Char('v') | KeyCode::Char('p') => Message::VerifyPasteClipboard,
             KeyCode::Char('o') => Message::VerifyOpenBrowser,
             KeyCode::Char('u') => Message::VerifyClear,
@@ -1357,6 +1368,7 @@ fn map_document_key(state: &AppState, key: KeyEvent) -> Message {
             KeyCode::Char('c') => Message::ClearCache,
             KeyCode::Char('C') => Message::ClearCookies,
             KeyCode::Char('h') => Message::OpenPicker(PickerKind::History),
+            KeyCode::Char('V') => Message::AutoVerifyCdp { visible: false },
             _ => Message::Noop,
         };
     }
@@ -2469,6 +2481,38 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
             update(state, Message::ScrollDown(3))
         }
         // ==================== Service Verification (Phase 9) ====================
+        Message::AutoVerifyCdp { visible } => {
+            state.mode = Mode::Normal;
+            let tab = state.tabs.active_mut();
+            let Some(url) = tab
+                .current_url
+                .clone()
+                .filter(|u| matches!(u.scheme(), "http" | "https"))
+            else {
+                let msg = "CDP verification applies to http(s):// pages".to_string();
+                state.status_message = msg.clone();
+                state.push_toast(msg, ToastLevel::Info);
+                return None;
+            };
+            tab.active_request_id = tab.active_request_id.wrapping_add(1);
+            let request_id = tab.active_request_id;
+            let tab_id = tab.id;
+            tab.loading = true;
+            let label = if visible {
+                "interactive Chromium CDP window"
+            } else {
+                "headless Chromium CDP"
+            };
+            let msg = format!("Verifying via {label}...");
+            state.status_message = msg.clone();
+            state.push_toast(msg, ToastLevel::Info);
+            Some(Command::SolveWithCdp {
+                tab_id,
+                request_id,
+                url,
+                visible,
+            })
+        }
         Message::OpenVerifyModal => {
             if state
                 .tabs
@@ -2850,7 +2894,7 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
             if is_active {
                 if let Some(ref info) = challenge {
                     let msg = format!(
-                        "{} challenge ({}) — press 'O' to verify in browser, then 'V' to paste cURL/cookies",
+                        "{} challenge ({}) — press 'gV' for headless CDP or 'V' for options",
                         info.provider.name(),
                         info.status
                     );
@@ -3825,6 +3869,37 @@ mod tests {
                 cache_policy: CachePolicy::Reload,
                 ..
             })
+        ));
+    }
+
+    #[test]
+    fn gv_and_verify_modal_ctrl_a_ctrl_i_trigger_cdp_verification() {
+        let mut state = AppState::new(100, 24);
+        let url = Url::parse("https://codeforces.com/problemset").unwrap();
+        let _ = update(&mut state, Message::Navigate(url.to_string()));
+
+        // Press `g` then `V` -> headless Chromium CDP solve command
+        let g = map_key(&state, key(KeyCode::Char('g')));
+        update(&mut state, g);
+        let gv = map_key(&state, key(KeyCode::Char('V')));
+        let cmd = update(&mut state, gv);
+        assert!(matches!(
+            cmd,
+            Some(Command::SolveWithCdp { visible: false, .. })
+        ));
+
+        // Open Verify modal (`V`) and press `Ctrl+i` -> visible interactive Chromium CDP window
+        update(&mut state, Message::OpenVerifyModal);
+        assert_eq!(state.mode, Mode::Verify);
+        let ci = map_key(
+            &state,
+            KeyEvent::new(KeyCode::Char('i'), KeyModifiers::CONTROL),
+        );
+        let cmd2 = update(&mut state, ci);
+        assert_eq!(state.mode, Mode::Normal);
+        assert!(matches!(
+            cmd2,
+            Some(Command::SolveWithCdp { visible: true, .. })
         ));
     }
 }

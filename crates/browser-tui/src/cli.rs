@@ -76,6 +76,22 @@ pub struct Cli {
     #[arg(long, value_name = "PATH")]
     pub import_cookies: Option<PathBuf>,
 
+    /// Automatically launch local Chromium via CDP whenever Cloudflare/WAF challenges a page
+    #[arg(long)]
+    pub auto_cdp: bool,
+
+    /// Path to Chromium/Chrome/Brave/Edge executable for CDP verification
+    #[arg(long, value_name = "PATH")]
+    pub cdp_binary: Option<PathBuf>,
+
+    /// Launch Chromium CDP in visible mode so interactive Turnstile checkboxes can be clicked
+    #[arg(long)]
+    pub cdp_visible: bool,
+
+    /// Optional FlareSolverr-compatible POST /v1 solver proxy URL (e.g. http://127.0.0.1:8191/v1)
+    #[arg(long, value_name = "URL")]
+    pub solver_url: Option<String>,
+
     /// Disable the in-memory LRU HTTP response cache
     #[arg(long)]
     pub no_cache: bool,

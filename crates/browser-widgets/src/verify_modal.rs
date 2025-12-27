@@ -27,7 +27,7 @@ impl<'a> VerifyModal<'a> {
         let w = ((frame_area.width as usize * 84) / 100)
             .clamp(44, 96)
             .min(frame_area.width.saturating_sub(2) as usize) as u16;
-        let h = 13u16.min(frame_area.height.saturating_sub(2));
+        let h = 14u16.min(frame_area.height.saturating_sub(2));
         let x = frame_area.x + frame_area.width.saturating_sub(w) / 2;
         let y = frame_area.y + frame_area.height.saturating_sub(h) / 2;
         Rect::new(x, y, w, h)
@@ -44,8 +44,8 @@ impl<'a> VerifyModal<'a> {
             modal.width.saturating_sub(2),
             modal.height.saturating_sub(2),
         );
-        // Row offsets inside inner: 0..4 instructions, 5 blank, 6..8 input box (inner row = 7)
-        let input_y = inner.y + 7;
+        // Row offsets inside inner: 0..6 instructions, 7..9 input box (inner row = 8)
+        let input_y = inner.y + 8;
         let avail = inner.width.saturating_sub(4) as usize;
         if avail == 0 {
             return None;
@@ -79,7 +79,7 @@ impl Widget for VerifyModal<'_> {
         let sections = Layout::default()
             .direction(Direction::Vertical)
             .constraints([
-                Constraint::Length(6), // instructions
+                Constraint::Length(7), // instructions
                 Constraint::Length(3), // input box
                 Constraint::Min(1),    // footer
             ])
@@ -88,9 +88,47 @@ impl Widget for VerifyModal<'_> {
         let instructions = vec![
             Line::from(vec![
                 Span::styled(
-                    "1. ",
+                    "Auto CDP (Headless): ",
+                    Style::default()
+                        .fg(self.theme.success)
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Span::styled("Press ", Style::default().fg(self.theme.fg)),
+                Span::styled(
+                    "Ctrl+a",
+                    Style::default()
+                        .fg(self.theme.code)
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(
+                    " — solves via local headless Chromium CDP & captures DOM + cookies.",
+                    Style::default().fg(self.theme.fg),
+                ),
+            ]),
+            Line::from(vec![
+                Span::styled(
+                    "Interactive CDP:     ",
                     Style::default()
                         .fg(self.theme.accent)
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Span::styled("Press ", Style::default().fg(self.theme.fg)),
+                Span::styled(
+                    "Ctrl+i",
+                    Style::default()
+                        .fg(self.theme.code)
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(
+                    " — opens visible Chromium for Turnstile checkbox; auto-captures once solved.",
+                    Style::default().fg(self.theme.fg),
+                ),
+            ]),
+            Line::from(vec![
+                Span::styled(
+                    "Manual cURL/Cookie:  ",
+                    Style::default()
+                        .fg(self.theme.warning)
                         .add_modifier(Modifier::BOLD),
                 ),
                 Span::styled("Press ", Style::default().fg(self.theme.fg)),
@@ -101,62 +139,28 @@ impl Widget for VerifyModal<'_> {
                         .add_modifier(Modifier::BOLD),
                 ),
                 Span::styled(
-                    " to open this page in your desktop browser and pass Cloudflare/Turnstile.",
-                    Style::default().fg(self.theme.fg),
-                ),
-            ]),
-            Line::from(vec![
-                Span::styled(
-                    "2. ",
-                    Style::default()
-                        .fg(self.theme.accent)
-                        .add_modifier(Modifier::BOLD),
-                ),
-                Span::styled(
-                    "In DevTools -> Network, right-click the verified request -> ",
+                    " open browser -> DevTools ",
                     Style::default().fg(self.theme.fg),
                 ),
                 Span::styled(
                     "Copy as cURL",
                     Style::default()
-                        .fg(self.theme.success)
+                        .fg(self.theme.fg)
                         .add_modifier(Modifier::BOLD),
                 ),
-                Span::styled(
-                    " (preserves exact User-Agent + cf_clearance!).",
-                    Style::default().fg(self.theme.fg),
-                ),
-            ]),
-            Line::from(vec![
-                Span::styled(
-                    "3. ",
-                    Style::default()
-                        .fg(self.theme.accent)
-                        .add_modifier(Modifier::BOLD),
-                ),
-                Span::styled("Press ", Style::default().fg(self.theme.fg)),
+                Span::styled(" -> ", Style::default().fg(self.theme.fg)),
                 Span::styled(
                     "Ctrl+v",
                     Style::default()
                         .fg(self.theme.code)
                         .add_modifier(Modifier::BOLD),
                 ),
-                Span::styled(
-                    " to paste from clipboard (or type cf_clearance=... / @/path/to/cookies.txt), then ",
-                    Style::default().fg(self.theme.fg),
-                ),
-                Span::styled(
-                    "Enter",
-                    Style::default()
-                        .fg(self.theme.success)
-                        .add_modifier(Modifier::BOLD),
-                ),
-                Span::styled(".", Style::default().fg(self.theme.fg)),
+                Span::styled(" -> Enter.", Style::default().fg(self.theme.fg)),
             ]),
             Line::default(),
             Line::from(Span::styled(
                 format!(
-                    "Accepted: Copy as cURL | Cookie: cf_clearance=... | @cookies.txt  ({} chars)",
+                    "Paste input: Copy as cURL | Cookie: cf_clearance=... | @cookies.txt  ({} chars)",
                     self.input.chars().count()
                 ),
                 Style::default().fg(self.theme.muted),
@@ -189,7 +193,7 @@ impl Widget for VerifyModal<'_> {
             .render(sections[1], buf);
 
         let footer = Line::from(Span::styled(
-            "Ctrl+o open browser | Ctrl+v paste clipboard | Ctrl+u clear | Enter apply & reload | Esc close",
+            "Ctrl+a headless CDP | Ctrl+i interactive CDP | Ctrl+v paste | Ctrl+o browser | Enter apply | Esc",
             Style::default().fg(self.theme.muted),
         ));
         Paragraph::new(footer).render(sections[2], buf);

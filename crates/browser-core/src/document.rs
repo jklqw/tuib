@@ -226,15 +226,15 @@ impl Document {
                     fragment: Some("top".to_string()),
                 },
                 Block::Paragraph(vec![
-                    InlineSpan::bold("v1.2.2 ready: "),
-                    InlineSpan::plain("MathJax / KaTeX / LaTeX / MathML equation rendering ("),
+                    InlineSpan::bold("v1.3.0 ready: "),
+                    InlineSpan::plain("pure-Rust headless Chromium CDP verification ("),
+                    InlineSpan::code("gV"),
+                    InlineSpan::plain(" / "),
+                    InlineSpan::code("V"),
+                    InlineSpan::plain("), MathJax/KaTeX/MathML rendering ("),
                     InlineSpan::math("∑ᵢ₌₁ⁿ i = n(n+1)/2"),
                     InlineSpan::plain(
-                        "), horizontal nav bars & Codeforces tables, Cloudflare verification (",
-                    ),
-                    InlineSpan::code("V"),
-                    InlineSpan::plain(
-                        "), native GitHub support, RSS/Atom feeds, and mouse support.",
+                        "), horizontal nav bars, Codeforces tables, native GitHub, and mouse support.",
                     ),
                 ]),
                 Block::FormControl { field_id: 0 },
@@ -649,42 +649,49 @@ impl Document {
 
         blocks.push(Block::Heading {
             level: 2,
-            spans: vec![InlineSpan::plain(format!(
-                "How to Verify {host} in 3 Quick Steps"
-            ))],
+            spans: vec![InlineSpan::plain(format!("How to Verify {host}"))],
             fragment: Some("verify".to_string()),
         });
         blocks.push(Block::List {
             ordered: true,
             items: vec![
                 vec![
+                    InlineSpan::bold("Terminal-only Auto-CDP (Recommended): "),
                     InlineSpan::plain("Press "),
-                    InlineSpan::code("O"),
+                    InlineSpan::code("gV"),
+                    InlineSpan::plain(" (or "),
+                    InlineSpan::code("V"),
+                    InlineSpan::plain(" then "),
+                    InlineSpan::code("Ctrl+a"),
                     InlineSpan::plain(
-                        " to open this page in your desktop browser and complete the verification checkbox.",
+                        ") to launch local headless Chromium over CDP, clear JS challenges, and capture DOM + cookies automatically (or start with ",
                     ),
-                ],
-                vec![
-                    InlineSpan::plain(
-                        "In browser DevTools (Network tab), right-click the verified request and choose ",
-                    ),
-                    InlineSpan::bold("Copy as cURL"),
-                    InlineSpan::plain(" (or copy the "),
-                    InlineSpan::code("cf_clearance"),
-                    InlineSpan::plain(" cookie / export "),
-                    InlineSpan::code("cookies.txt"),
+                    InlineSpan::code("--auto-cdp"),
                     InlineSpan::plain(")."),
                 ],
                 vec![
+                    InlineSpan::bold("Interactive Turnstile Checkbox via CDP: "),
                     InlineSpan::plain("Press "),
                     InlineSpan::code("V"),
-                    InlineSpan::plain(" here to open the Verification modal, press "),
-                    InlineSpan::code("Ctrl+v"),
-                    InlineSpan::plain(" to paste from clipboard, and press "),
-                    InlineSpan::code("Enter"),
+                    InlineSpan::plain(" then "),
+                    InlineSpan::code("Ctrl+i"),
                     InlineSpan::plain(
-                        " — tui-browser imports your clearance cookies + matching User-Agent and reloads automatically.",
+                        " to open a minimal Chromium window — click the checkbox and tui-browser captures the solved page & cookies automatically.",
                     ),
+                ],
+                vec![
+                    InlineSpan::bold("Manual Fallback (No Chromium): "),
+                    InlineSpan::plain("Press "),
+                    InlineSpan::code("O"),
+                    InlineSpan::plain(" to verify in any browser, choose "),
+                    InlineSpan::bold("Copy as cURL"),
+                    InlineSpan::plain(" in DevTools, then press "),
+                    InlineSpan::code("V"),
+                    InlineSpan::plain(" -> "),
+                    InlineSpan::code("Ctrl+v"),
+                    InlineSpan::plain(" -> "),
+                    InlineSpan::code("Enter"),
+                    InlineSpan::plain("."),
                 ],
             ],
         });

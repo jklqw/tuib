@@ -19,6 +19,7 @@ use crate::{
         CacheConfig, CacheControl, CacheLookup, CachePolicy, CacheResponseHeaders, CacheStats,
         HttpCache,
     },
+    cdp::{CdpConfig, solve_challenge_url},
     challenge::{ChallengeInfo, VerificationPayload, detect_challenge, load_netscape_cookies_file},
     cookies::{CookieJar, SharedCookieJar},
     document::Document,
@@ -30,7 +31,7 @@ use crate::{
     html::parse_html,
 };
 
-pub const DEFAULT_USER_AGENT: &str = "tui-browser/1.2 (minimal terminal browser)";
+pub const DEFAULT_USER_AGENT: &str = "tui-browser/1.3 (minimal terminal browser)";
 pub const DEFAULT_MAX_RESPONSE_BYTES: usize = 5 * 1024 * 1024; // 5 MiB
 pub const DEFAULT_MAX_DOWNLOAD_BYTES: usize = 50 * 1024 * 1024; // 50 MiB
 
@@ -45,6 +46,8 @@ pub struct HttpConfig {
     pub cache: CacheConfig,
     /// Opt-in cookie persistence path. `None` keeps cookies strictly ephemeral in memory.
     pub cookie_file: Option<PathBuf>,
+    /// Local Chromium CDP and optional FlareSolverr proxy configuration for Cloudflare/WAF.
+    pub cdp: CdpConfig,
 }
 
 impl Default for HttpConfig {
@@ -58,6 +61,7 @@ impl Default for HttpConfig {
             max_download_bytes: DEFAULT_MAX_DOWNLOAD_BYTES,
             cache: CacheConfig::default(),
             cookie_file: None,
+            cdp: CdpConfig::default(),
         }
     }
 }
@@ -411,6 +415,50 @@ impl HttpClient {
         })
     }
 
+    /// Solves a challenged URL via local headless/visible Chromium CDP (or configured solver proxy),
+    /// imports all captured cookies + matching `User-Agent`, and returns the rendered [`Document`].
+    pub async fn solve_with_cdp(
+        &self,
+        url: &Url,
+        visible_override: Option<bool>,
+    ) -> Result<(LoadResult, String), CoreError> {
+        let mut cfg = self.config.cdp.clone();
+        if let Some(visible) = visible_override {
+            cfg.headless = !visible;
+        }
+        let solved = solve_challenge_url(url, &cfg).await?;
+
+        let imported = self.cookies.import_netscape_cookies(&solved.cookies);
+        if let Some(ref ua) = solved.user_agent
+            && let Some(host) = solved.final_url.host_str().map(str::to_ascii_lowercase)
+            && let Ok(mut profiles) = self.host_profiles.lock()
+        {
+            let entry = profiles.entry(profile_key(&host)).or_default();
+            entry.user_agent = Some(ua.clone());
+        }
+
+        if let Ok(mut cache) = self.cache.lock() {
+            cache.invalidate(url);
+            cache.invalidate(&solved.final_url);
+        }
+
+        let document = parse_html(&solved.html, Some(&solved.final_url));
+        let summary = format!(
+            "Verified via {} ({imported} cookie(s) imported)",
+            solved.engine_label
+        );
+        Ok((
+            LoadResult {
+                document,
+                status: 200,
+                from_cache: false,
+                revalidated: false,
+                challenge: None,
+            },
+            summary,
+        ))
+    }
+
     /// Returns the active verified `User-Agent` override for `url`'s host, if set.
     pub fn verified_user_agent_for(&self, url: &Url) -> Option<String> {
         let host = url.host_str()?.to_ascii_lowercase();
@@ -568,7 +616,16 @@ impl HttpClient {
             self.fetch_with_policy(url, policy).await?;
         let status = response.status;
 
-        if let Some(info) = challenge {
+        if let Some(mut info) = challenge {
+            let auto_enabled = self.config.cdp.auto_solve || self.config.cdp.solver_url.is_some();
+            if auto_enabled {
+                match self.solve_with_cdp(&info.url, None).await {
+                    Ok((solved_res, _)) => return Ok(solved_res),
+                    Err(err) => {
+                        info.detail = format!("{} (Auto-CDP failed: {err})", info.detail);
+                    }
+                }
+            }
             return Ok(LoadResult {
                 document: Document::challenge_page(&info),
                 status,

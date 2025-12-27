@@ -2,6 +2,12 @@
 
 All notable milestones of `tui-browser`, organized by incremental development phase.
 
+## [1.3.0] — Pure-Rust Headless Chromium CDP Verification & Solver Proxy Support
+- **Zero-Dependency Chrome DevTools Protocol Engine (`browser-core::cdp`):** Implemented an RFC 6455 loopback WebSocket client and CDP session manager directly on `tokio::net::TcpStream` (zero new external crates).
+- **Stealth, Zero-`Runtime.enable` Verification:** Launches local Chromium/Chrome/Brave/Edge with `--headless=new` (or visible mode via `--cdp-visible` / `Ctrl+i`) and `--disable-blink-features=AutomationControlled`, keeps a persistent `0700` profile under `$XDG_DATA_HOME/tui-browser/cdp-profile`, scrubs `HeadlessChrome/` UA headers, polls `DOM.getDocument`/`DOM.getOuterHTML` and `Network.getAllCookies` without ever calling `Runtime.enable`, and terminates Chromium cleanly via RAII `ChildGuard`.
+- **Ergonomic Terminal Controls & Config:** Added `gV` (instant headless CDP solve), `V` -> `Ctrl+a` (headless CDP) / `Ctrl+i` (interactive Chromium window for Turnstile checkboxes), `--auto-cdp`, `--cdp-binary`, `--cdp-visible`, `--solver-url` (optional FlareSolverr `POST /v1` proxy), and matching `config.toml` keys (`cdp_auto`, `cdp_binary`, `cdp_visible`, `cdp_timeout_secs`, `challenge_solver_url`).
+- **End-to-End Mock CDP & Solver Proxy Tests:** Added live loopback WebSocket CDP and FlareSolverr proxy tests verifying zero `Runtime.enable` calls, challenge clearance polling, cookie import, and UA scrubbing.
+
 ## [1.2.5] — Clippy Clean Across `browser-widgets` & `browser-tui`
 - Replaced `.is_some_and(...).then_some(...).unwrap_or(0)` with `if ... else` in `document_view.rs` and `app.rs` (resolving `clippy::obfuscated_if_else`).
 - Replaced `if total_demand > 0 { ... / total_demand }` with `checked_div` in `layout.rs` and `if count > 0 { ... % count }` with `checked_rem`/`checked_sub` in `app.rs` (resolving `clippy::manual_checked_ops`).

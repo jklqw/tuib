@@ -126,7 +126,10 @@ fn help_sections() -> &'static [(&'static str, &'static [(&'static str, &'static
                     "Open fuzzy-filter Bookmarks / Global History modal",
                 ),
                 ("T", "Cycle color theme preset (default / dark / light)"),
-                ("V", "Verify Cloudflare / WAF (paste cURL or cf_clearance)"),
+                (
+                    "gV / V",
+                    "Auto-verify via Chromium CDP / open Verification modal",
+                ),
                 ("gc / gC", "Clear LRU HTTP cache / clear session cookies"),
                 (
                     "S / gs / D",

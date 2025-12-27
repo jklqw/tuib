@@ -5,7 +5,8 @@ use std::{
 };
 
 use browser_core::{
-    DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_SEARCH_ENGINE_TEMPLATE, http::DEFAULT_USER_AGENT,
+    DEFAULT_CDP_TIMEOUT_SECS, DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_SEARCH_ENGINE_TEMPLATE,
+    http::DEFAULT_USER_AGENT,
 };
 use browser_widgets::{Theme, ThemePreset, parse_color};
 use serde::{Deserialize, Serialize};
@@ -114,6 +115,16 @@ pub struct AppConfig {
     /// Optional custom external opener command template (e.g. `"firefox {url}"`).
     /// Executed directly via argv tokens (never passed through a shell).
     pub external_opener: Option<String>,
+    /// Automatically invoke local Chromium CDP when Cloudflare/WAF challenges a page.
+    pub cdp_auto: bool,
+    /// Optional explicit path to a Chromium/Chrome executable for CDP verification.
+    pub cdp_binary: Option<PathBuf>,
+    /// Launch Chromium CDP in visible mode for interactive Turnstile checkboxes.
+    pub cdp_visible: bool,
+    /// Maximum seconds to wait for Chromium CDP verification to clear a challenge.
+    pub cdp_timeout_secs: u64,
+    /// Optional FlareSolverr-compatible POST /v1 solver URL (e.g. `"http://127.0.0.1:8191/v1"`).
+    pub challenge_solver_url: Option<String>,
     pub theme: ThemeConfig,
     pub keybindings: KeybindingsConfig,
 }
@@ -134,6 +145,11 @@ impl Default for AppConfig {
             download_dir: None,
             cookie_file: None,
             external_opener: None,
+            cdp_auto: false,
+            cdp_binary: None,
+            cdp_visible: false,
+            cdp_timeout_secs: DEFAULT_CDP_TIMEOUT_SECS,
+            challenge_solver_url: None,
             theme: ThemeConfig {
                 preset: Some("default".to_string()),
                 ..Default::default()
