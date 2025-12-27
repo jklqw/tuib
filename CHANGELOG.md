@@ -2,6 +2,11 @@
 
 All notable milestones of `tui-browser`, organized by incremental development phase.
 
+## [2.0.2] — Fix `Command`/`Message` Duplicate Variants, Clippy & Final `rustfmt` Diffs
+- Moved `ToggleImages`, `SetImageProtocol`, `OpenPipePrompt`, `PipeActivePage`, `SavePageOffline`, and `OpenSavedArchive` from `Command` into `Message` in `crates/browser-tui/src/app.rs` (resolving `E0428`).
+- Fixed `clippy::chunks_exact_to_as_chunks` in `crypto.rs` and `clippy::manual_contains` in `github.rs`.
+- Resolved all remaining `cargo fmt --all -- --check` diffs in `browser-core`.
+
 ## [2.0.1] — Fix `browser-core` Compile Errors & `rustfmt` Formatting
 - Fixed unescaped `\t` / `\n` literals in `cookies.rs` and `layout.rs`.
 - Fixed `sanitize_filename(&doc.title, 60)` in `archive.rs`, `GlobalHistoryStore::new(DEFAULT_MAX_HISTORY_ENTRIES)` in `storage.rs`, and `select_first(...)` in `github.rs`.

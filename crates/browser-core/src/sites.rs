@@ -77,8 +77,7 @@ pub fn parse_codeforces_contests_json(page_url: &Url, json_text: &str) -> Option
     let contests = parsed.get("result")?.as_array()?;
 
     let mut doc = build_scaffold(page_url, "Contests — Codeforces (API)");
-    doc.blocks
-        .push(Block::NavBar(build_cf_nav(&mut doc.links)));
+    doc.blocks.push(Block::NavBar(build_cf_nav(&mut doc.links)));
 
     let mut upcoming = Vec::new();
     let mut finished = Vec::new();
@@ -170,8 +169,7 @@ pub fn parse_codeforces_problemset_json(
         None => "Problemset — Codeforces (API)".to_string(),
     };
     let mut doc = build_scaffold(page_url, &title);
-    doc.blocks
-        .push(Block::NavBar(build_cf_nav(&mut doc.links)));
+    doc.blocks.push(Block::NavBar(build_cf_nav(&mut doc.links)));
 
     doc.blocks.push(Block::Paragraph(vec![
         InlineSpan::bold("Total matching problems: "),
@@ -204,11 +202,12 @@ pub fn parse_codeforces_problemset_json(
             .unwrap_or_default();
 
         let code_id = format!("{cid}{idx}");
-        let name_cell =
-            match Url::parse(&format!("https://codeforces.com/problemset/problem/{cid}/{idx}")) {
-                Ok(u) => vec![push_link(&mut doc.links, u, name)],
-                Err(_) => vec![InlineSpan::plain(name)],
-            };
+        let name_cell = match Url::parse(&format!(
+            "https://codeforces.com/problemset/problem/{cid}/{idx}"
+        )) {
+            Ok(u) => vec![push_link(&mut doc.links, u, name)],
+            Err(_) => vec![InlineSpan::plain(name)],
+        };
         rows.push(vec![
             vec![InlineSpan::code(code_id)],
             name_cell,
@@ -243,7 +242,11 @@ pub fn parse_codeforces_profile_json(
     }
     let user = parsed.get("result")?.as_array()?.first()?;
     let handle = sanitize_inline_text(user.get("handle").and_then(Value::as_str).unwrap_or("user"));
-    let rank = sanitize_inline_text(user.get("rank").and_then(Value::as_str).unwrap_or("unrated"));
+    let rank = sanitize_inline_text(
+        user.get("rank")
+            .and_then(Value::as_str)
+            .unwrap_or("unrated"),
+    );
     let max_rank = sanitize_inline_text(
         user.get("maxRank")
             .and_then(Value::as_str)
@@ -251,11 +254,14 @@ pub fn parse_codeforces_profile_json(
     );
     let rating = user.get("rating").and_then(Value::as_i64).unwrap_or(0);
     let max_rating = user.get("maxRating").and_then(Value::as_i64).unwrap_or(0);
-    let org = sanitize_inline_text(user.get("organization").and_then(Value::as_str).unwrap_or(""));
+    let org = sanitize_inline_text(
+        user.get("organization")
+            .and_then(Value::as_str)
+            .unwrap_or(""),
+    );
 
     let mut doc = build_scaffold(page_url, &format!("{handle} — Codeforces Profile (API)"));
-    doc.blocks
-        .push(Block::NavBar(build_cf_nav(&mut doc.links)));
+    doc.blocks.push(Block::NavBar(build_cf_nav(&mut doc.links)));
 
     let mut rows = vec![
         vec![
@@ -310,9 +316,11 @@ pub fn parse_codeforces_submissions_json(
     handle: &str,
     json_text: &str,
 ) -> Option<Document> {
-    let mut doc = build_scaffold(page_url, &format!("Submissions: {handle} — Codeforces (API)"));
-    doc.blocks
-        .push(Block::NavBar(build_cf_nav(&mut doc.links)));
+    let mut doc = build_scaffold(
+        page_url,
+        &format!("Submissions: {handle} — Codeforces (API)"),
+    );
+    doc.blocks.push(Block::NavBar(build_cf_nav(&mut doc.links)));
     if !append_cf_submissions_section(&mut doc, json_text) {
         return None;
     }
@@ -365,11 +373,12 @@ fn append_cf_submissions_section(doc: &mut Document, json_text: &str) -> bool {
             / 1024;
 
         let problem_label = format!("{cid}{idx} — {pname}");
-        let problem_cell =
-            match Url::parse(&format!("https://codeforces.com/problemset/problem/{cid}/{idx}")) {
-                Ok(u) => vec![push_link(&mut doc.links, u, problem_label)],
-                Err(_) => vec![InlineSpan::plain(problem_label)],
-            };
+        let problem_cell = match Url::parse(&format!(
+            "https://codeforces.com/problemset/problem/{cid}/{idx}"
+        )) {
+            Ok(u) => vec![push_link(&mut doc.links, u, problem_label)],
+            Err(_) => vec![InlineSpan::plain(problem_label)],
+        };
 
         rows.push(vec![
             problem_cell,
@@ -464,11 +473,7 @@ fn try_parse_arxiv_abs(html: &str, page_url: &Url) -> Option<Document> {
         )]);
     }
     if let Ok(u) = Url::parse(&format!("https://arxiv.org/src/{paper_id}")) {
-        nav_items.push(vec![push_link(
-            &mut doc.links,
-            u,
-            "TeX Source".to_string(),
-        )]);
+        nav_items.push(vec![push_link(&mut doc.links, u, "TeX Source".to_string())]);
     }
     if let Ok(u) = Url::parse("https://arxiv.org/") {
         nav_items.push(vec![push_link(&mut doc.links, u, "arXiv Home".to_string())]);

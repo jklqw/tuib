@@ -313,8 +313,8 @@ mod tests {
             ..Default::default()
         };
 
-        let remote = Url::parse("http://example.com/news?id=42&utm_source=x&fbclid=abc#top")
-            .unwrap();
+        let remote =
+            Url::parse("http://example.com/news?id=42&utm_source=x&fbclid=abc#top").unwrap();
         let upgraded = cfg.upgrade_https_if_needed(&remote);
         assert_eq!(upgraded.scheme(), "https");
         let cleaned = cfg.strip_tracking_query_params(&upgraded);

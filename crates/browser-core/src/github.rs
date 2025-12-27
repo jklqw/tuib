@@ -197,14 +197,18 @@ pub fn raw_github_url(url: &Url) -> Option<Url> {
 /// Converts a GitHub `/commit/<sha>` or `/pull/<num>/files` URL into its raw `.diff` URL.
 pub fn raw_github_diff_url(url: &Url) -> Option<Url> {
     match classify_github_url(url) {
-        GitHubRoute::Commit { owner, repo, sha } => {
-            Url::parse(&format!("https://github.com/{owner}/{repo}/commit/{sha}.diff")).ok()
-        }
+        GitHubRoute::Commit { owner, repo, sha } => Url::parse(&format!(
+            "https://github.com/{owner}/{repo}/commit/{sha}.diff"
+        ))
+        .ok(),
         GitHubRoute::PullFiles {
             owner,
             repo,
             number,
-        } => Url::parse(&format!("https://github.com/{owner}/{repo}/pull/{number}.diff")).ok(),
+        } => Url::parse(&format!(
+            "https://github.com/{owner}/{repo}/pull/{number}.diff"
+        ))
+        .ok(),
         _ => None,
     }
 }
@@ -940,10 +944,7 @@ fn remap_block_ids(block: &mut Block, link_offset: usize, field_offset: usize) {
         Block::FormControl { field_id } => {
             *field_id += field_offset;
         }
-        Block::CodeBlock { .. }
-        | Block::MathBlock { .. }
-        | Block::Image { .. }
-        | Block::Rule => {}
+        Block::CodeBlock { .. } | Block::MathBlock { .. } | Block::Image { .. } | Block::Rule => {}
     }
 }
 
@@ -1248,7 +1249,7 @@ fn parse_github_diff_html(
                 .trim_end_matches('\n')
                 .to_string();
             let marker = cell.value().attr("data-code-marker").unwrap_or("");
-            let line = if classes.iter().any(|c| *c == "blob-code-hunk") {
+            let line = if classes.contains(&"blob-code-hunk") {
                 cleaned
             } else if marker == "+" || classes.iter().any(|c| c.contains("addition")) {
                 if cleaned.starts_with('+') {
@@ -1327,8 +1328,7 @@ fn parse_github_releases(
     let nav = build_repo_nav(&mut doc.links, owner, repo);
     doc.blocks.push(Block::NavBar(nav));
 
-    let title_sel =
-        Selector::parse("h1, h2 a, a.Link--primary, span.f1").expect("static selector");
+    let title_sel = Selector::parse("h1, h2 a, a.Link--primary, span.f1").expect("static selector");
     let time_sel = Selector::parse("relative-time, time").expect("static selector");
     let body_sel = Selector::parse("div.markdown-body").expect("static selector");
     let asset_sel = Selector::parse("a[href]").expect("static selector");
@@ -1415,7 +1415,8 @@ fn parse_github_releases(
         }
 
         if !asset_items.is_empty() {
-            doc.blocks.push(Block::Paragraph(vec![InlineSpan::bold("Assets:")]));
+            doc.blocks
+                .push(Block::Paragraph(vec![InlineSpan::bold("Assets:")]));
             doc.blocks.push(Block::List {
                 ordered: false,
                 items: asset_items,

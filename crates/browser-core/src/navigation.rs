@@ -11,7 +11,10 @@ pub const DEFAULT_SEARCH_ENGINE_TEMPLATE: &str = "https://lite.duckduckgo.com/li
 /// Built-in address-bar `!bang` descriptions for help overlays and documentation.
 pub fn builtin_bang_descriptions() -> &'static [(&'static str, &'static str)] {
     &[
-        ("!gh <repo|query>", "Open GitHub owner/repo or search GitHub"),
+        (
+            "!gh <repo|query>",
+            "Open GitHub owner/repo or search GitHub",
+        ),
         (
             "!cf <1900A|contest|query>",
             "Jump to Codeforces problem, contest, or search",

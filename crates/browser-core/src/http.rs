@@ -260,7 +260,11 @@ impl FetchResponse {
         match &self.content_type {
             ContentType::Html => {
                 let text = self.decode_text();
-                Ok(parse_html_with_options(&text, Some(&self.final_url), options))
+                Ok(parse_html_with_options(
+                    &text,
+                    Some(&self.final_url),
+                    options,
+                ))
             }
             ContentType::Feed => {
                 let text = self.decode_text();
@@ -945,17 +949,15 @@ impl HttpClient {
         // If this is a GitHub commit or PR `/files` page without inline diff hunks,
         // transparently fetch the raw `.diff` URL for syntax-highlighted diff rendering.
         if let Some(diff_url) = raw_github_diff_url(&final_url)
-            && !document
-                .blocks
-                .iter()
-                .any(|b| {
-                    matches!(
-                        b,
-                        crate::document::Block::CodeBlock { lang: Some(l), .. } if l == "diff"
-                    )
-                })
-            && let Ok((diff_resp, _, _, None)) =
-                self.fetch_http_cached(&diff_url, CachePolicy::Default).await
+            && !document.blocks.iter().any(|b| {
+                matches!(
+                    b,
+                    crate::document::Block::CodeBlock { lang: Some(l), .. } if l == "diff"
+                )
+            })
+            && let Ok((diff_resp, _, _, None)) = self
+                .fetch_http_cached(&diff_url, CachePolicy::Default)
+                .await
             && diff_resp.status == 200
         {
             let diff_text = diff_resp.decode_text();

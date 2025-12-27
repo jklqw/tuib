@@ -110,7 +110,8 @@ impl SavedArchive {
             excerpt,
         };
 
-        self.entries.retain(|e| e.url != entry.url || e.id != entry.id);
+        self.entries
+            .retain(|e| e.url != entry.url || e.id != entry.id);
         self.entries.insert(0, entry.clone());
         self.save_index(dir, passphrase)?;
         Ok(entry)

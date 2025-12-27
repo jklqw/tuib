@@ -167,13 +167,8 @@ impl PersistentCdpManager {
         let _ = self.shutdown().await;
         let port = pick_loopback_port()?;
         let profile_dir = prepare_profile_dir(config.profile_dir.as_deref())?;
-        let child = spawn_chromium_process(
-            &binary,
-            port,
-            &profile_dir,
-            true,
-            config.proxy.as_deref(),
-        )?;
+        let child =
+            spawn_chromium_process(&binary, port, &profile_dir, true, config.proxy.as_deref())?;
 
         let http = local_cdp_http_client()?;
         let ready = wait_for_cdp_ready(&http, port, Duration::from_secs(10)).await;
