@@ -1,4 +1,4 @@
-use browser_core::{Document, History};
+use browser_core::{Document, History, SavedTab, SessionSnapshot};
 use browser_widgets::{
     DocumentLayout, LayoutCache, SearchMatch, TabItem, Theme, find_matches, first_match_from_row,
 };
@@ -368,6 +368,58 @@ impl TabManager {
         }
         let _ = self.tabs[self.active].ensure_layout(viewport_width);
         (removed_id, true)
+    }
+
+    /// Closes the tab at `index` (used by mouse middle-click on the tab bar).
+    pub fn close_tab_at(&mut self, index: usize, viewport_width: u16) -> Option<(u64, bool)> {
+        if index >= self.tabs.len() {
+            return None;
+        }
+        if index == self.active {
+            return Some(self.close_active(viewport_width));
+        }
+
+        let removed = self.tabs.remove(index);
+        let removed_id = removed.id;
+        let is_non_start = removed
+            .current_url
+            .as_ref()
+            .is_some_and(|u| u.as_str() != "about:start");
+        if is_non_start {
+            if self.closed.len() >= MAX_CLOSED_TABS {
+                self.closed.remove(0);
+            }
+            self.closed.push(ClosedTab {
+                url: removed.current_url.clone(),
+                title: removed.title().to_string(),
+                scroll_y: removed.scroll_y,
+                scroll_x: removed.scroll_x,
+                reader_mode: removed.reader_mode,
+            });
+        }
+        if index < self.active {
+            self.active = self.active.saturating_sub(1);
+        }
+        Some((removed_id, true))
+    }
+
+    pub fn to_session_snapshot(&self, outline_open: bool) -> SessionSnapshot {
+        let tabs = self
+            .tabs
+            .iter()
+            .map(|t| SavedTab {
+                url: t.address.clone(),
+                title: t.title().to_string(),
+                scroll_y: t.scroll_y,
+                scroll_x: t.scroll_x,
+                reader_mode: t.reader_mode,
+            })
+            .collect();
+        SessionSnapshot {
+            tabs,
+            active_tab: self.active,
+            outline_open,
+        }
     }
 
     pub fn pop_closed(&mut self) -> Option<ClosedTab> {

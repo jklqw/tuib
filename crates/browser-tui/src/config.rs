@@ -25,6 +25,9 @@ pub enum BindableAction {
     ToggleBookmark,
     CycleTheme,
     OpenHelp,
+    ExportMarkdown,
+    ExportPlainText,
+    DownloadTarget,
 }
 
 impl BindableAction {
@@ -42,6 +45,9 @@ impl BindableAction {
             BindableAction::ToggleBookmark => "Toggle bookmark on current page",
             BindableAction::CycleTheme => "Cycle theme preset",
             BindableAction::OpenHelp => "Open help overlay",
+            BindableAction::ExportMarkdown => "Export page as Markdown",
+            BindableAction::ExportPlainText => "Export page as Plain Text",
+            BindableAction::DownloadTarget => "Download focused link or page",
         }
     }
 }
@@ -77,6 +83,9 @@ pub struct KeybindingsConfig {
     pub toggle_bookmark: Option<String>,
     pub cycle_theme: Option<String>,
     pub help: Option<String>,
+    pub export_markdown: Option<String>,
+    pub export_text: Option<String>,
+    pub download: Option<String>,
 }
 
 /// Top-level TOML configuration loaded from `$XDG_CONFIG_HOME/tui-browser/config.toml`
@@ -92,6 +101,9 @@ pub struct AppConfig {
     pub cache_enabled: bool,
     pub cache_max_mb: usize,
     pub record_history: bool,
+    pub mouse_enabled: bool,
+    pub restore_session: bool,
+    pub download_dir: Option<PathBuf>,
     pub cookie_file: Option<PathBuf>,
     /// Optional custom external opener command template (e.g. `"firefox {url}"`).
     /// Executed directly via argv tokens (never passed through a shell).
@@ -111,6 +123,9 @@ impl Default for AppConfig {
             cache_enabled: true,
             cache_max_mb: 16,
             record_history: true,
+            mouse_enabled: true,
+            restore_session: true,
+            download_dir: None,
             cookie_file: None,
             external_opener: None,
             theme: ThemeConfig {
@@ -291,6 +306,9 @@ impl AppConfig {
                 BindableAction::CycleTheme,
             ),
             ("help", self.keybindings.help.as_deref(), BindableAction::OpenHelp),
+            ("export_markdown", self.keybindings.export_markdown.as_deref(), BindableAction::ExportMarkdown),
+            ("export_text", self.keybindings.export_text.as_deref(), BindableAction::ExportPlainText),
+            ("download", self.keybindings.download.as_deref(), BindableAction::DownloadTarget),
         ];
 
         for (name, opt, action) in entries {

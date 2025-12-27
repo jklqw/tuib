@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use browser_core::Document;
-use crossterm::event::{Event as CrosstermEvent, EventStream, KeyEvent, KeyEventKind};
+use crossterm::event::{Event as CrosstermEvent, EventStream, KeyEvent, KeyEventKind, MouseEvent};
 use futures::StreamExt;
 use tokio::{sync::mpsc, task::JoinHandle};
 
@@ -27,6 +27,7 @@ pub enum AppEvent {
 #[derive(Debug)]
 pub enum Event {
     Key(KeyEvent),
+    Mouse(MouseEvent),
     Resize(u16, u16),
     Tick,
     App(AppEvent),
@@ -60,6 +61,11 @@ impl EventLoop {
                                 if key.kind == KeyEventKind::Press =>
                             {
                                 if input_tx.send(Event::Key(key)).is_err() {
+                                    break;
+                                }
+                            }
+                            Some(Ok(CrosstermEvent::Mouse(mouse))) => {
+                                if input_tx.send(Event::Mouse(mouse)).is_err() {
                                     break;
                                 }
                             }

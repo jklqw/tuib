@@ -205,7 +205,7 @@ impl Document {
                     fragment: Some("top".to_string()),
                 },
                 Block::Paragraph(vec![
-                    InlineSpan::bold("v0.1.0 ready: "), InlineSpan::plain("layered TOML config ("), InlineSpan::code("$XDG_CONFIG_HOME/tui-browser/config.toml"), InlineSpan::plain("), role-based themes (press "), InlineSpan::code("T"), InlineSpan::plain(" to cycle), context-sensitive help overlay ("), InlineSpan::code("?"), InlineSpan::plain("), toast notifications, forms, cookies, LRU cache, Reader Mode, and bookmarks/history."),
+                    InlineSpan::bold("v0.2.0 ready (Phase 7): "), InlineSpan::plain("mouse click/scroll support, persistent "), InlineSpan::code("session.json"), InlineSpan::plain(" restore, Markdown/text export ("), InlineSpan::code("S"), InlineSpan::plain(" / "), InlineSpan::code("gs"), InlineSpan::plain("), streaming downloads ("), InlineSpan::code("D"), InlineSpan::plain("), and unified role-based theming across every widget."),
                 ]),
                 Block::FormControl { field_id: 0 },
                 Block::FormControl { field_id: 1 },
@@ -283,7 +283,7 @@ impl Document {
                     content: "HTTP/File -> scraper DOM (+ Forms & Reader Mode) -> browser-core::Document IR -> LayoutCache(version, width) -> DocumentView -> ratatui Buffer".to_string(),
                 },
                 Block::Quote(vec![
-                    InlineSpan::plain("Tip: "), InlineSpan::italic("press '?' anytime for the full keybinding guide, 'T' to switch themes (Default / Dark / Light), or run --print-default-config to generate your config.toml."),
+                    InlineSpan::plain("Tip: "), InlineSpan::italic("click tabs, links, or the outline pane with your mouse, press 'S' to export Markdown, 'D' to download a link, or '?' for the full keybinding reference."),
                 ]),
             ],
             links,

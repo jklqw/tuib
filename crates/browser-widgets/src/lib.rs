@@ -11,7 +11,7 @@ pub mod tab_bar;
 pub mod theme;
 pub mod toast;
 
-pub use address_bar::AddressBar;
+pub use address_bar::{AddressBar, AddressBarHit};
 pub use document_view::DocumentView;
 pub use help_modal::HelpModal;
 pub use hints::{HINT_ALPHABET, HintMatch, LinkHint, generate_visible_hints, match_hints};

@@ -1,17 +1,17 @@
 use browser_core::{
-    BookmarkStore, CachePolicy, DEFAULT_SEARCH_ENGINE_TEMPLATE, Document, FormControlKind,
-    FormSubmission, GlobalHistoryStore, build_submission, is_same_document_url,
-    resolve_address_input, select_radio, toggle_checkbox,
+    BookmarkStore, CachePolicy, DEFAULT_SEARCH_ENGINE_TEMPLATE, Document, ExportFormat,
+    FormControlKind, FormSubmission, GlobalHistoryStore, SessionSnapshot, build_submission,
+    is_same_document_url, resolve_address_input, select_radio, toggle_checkbox,
 };
 use browser_widgets::{
-    AddressBar, DocumentView, HelpModal, HintMatch, LinkHint, OutlinePane, PickerItem,
-    PickerModal, StatusBar, TabBar, Theme, ThemePreset, Toast, ToastLevel,
+    AddressBar, AddressBarHit, DocumentView, HelpModal, HintMatch, LinkHint, OutlinePane,
+    PickerItem, PickerModal, StatusBar, TabBar, Theme, ThemePreset, Toast, ToastLevel,
     generate_visible_hints, match_hints,
 };
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{
     Frame,
-    layout::{Constraint, Direction, Layout},
+    layout::{Constraint, Direction, Layout, Rect},
     style::Color,
 };
 use url::Url;
@@ -236,6 +236,13 @@ pub enum Command {
     ClearCookies,
     PersistBookmarks(BookmarkStore),
     PersistHistory(GlobalHistoryStore),
+    ExportDocument {
+        format: ExportFormat,
+        document: Box<Document>,
+    },
+    DownloadUrl {
+        url: Url,
+    },
 }
 
 #[derive(Debug)]
@@ -314,6 +321,14 @@ pub enum Message {
     PickerSelect { open_in_new_tab: bool },
     PickerDeleteSelected,
     PickerClose,
+    // Export, Download & Mouse (Phase 7)
+    ExportMarkdown,
+    ExportPlainText,
+    DownloadTarget,
+    MouseClick { col: u16, row: u16 },
+    MouseMiddleClick { col: u16, row: u16 },
+    MouseScrollUp { col: u16, row: u16 },
+    MouseScrollDown { col: u16, row: u16 },
     // Help & Theme (Phase 6)
     OpenHelp,
     HelpScrollDown(usize),
@@ -483,6 +498,87 @@ impl AppState {
             level,
             ttl_ticks: ttl,
         });
+    }
+
+    pub fn to_session_snapshot(&self) -> SessionSnapshot {
+        self.tabs.to_session_snapshot(self.outline_open)
+    }
+
+    /// Restores open tabs and outline visibility from a saved [`SessionSnapshot`],
+    /// returning the list of background fetch commands to hydrate remote tabs.
+    pub fn restore_session(&mut self, snap: SessionSnapshot) -> Vec<Command> {
+        if snap.tabs.is_empty() {
+            return Vec::new();
+        }
+        if snap.outline_open && self.terminal_width >= MIN_WIDTH_FOR_OUTLINE {
+            self.outline_open = true;
+            self.refresh_viewport_dimensions();
+        }
+
+        let mut commands = Vec::new();
+        for (idx, saved) in snap.tabs.iter().enumerate() {
+            let tab_id = if idx == 0 {
+                self.tabs.active().id
+            } else {
+                self.tabs.open_new_tab(self.viewport_width, false)
+            };
+
+            if let Some(tab) = self.tabs.find_by_id_mut(tab_id) {
+                tab.reader_mode = saved.reader_mode;
+            }
+
+            if let Ok(url) = Url::parse(&saved.url) {
+                let restore = PendingRestore {
+                    scroll_y: saved.scroll_y,
+                    scroll_x: saved.scroll_x,
+                    focused_link: None,
+                    fragment: None,
+                };
+                if let Some(cmd) =
+                    self.navigate_tab_to_url(tab_id, url, true, Some(restore), CachePolicy::Default)
+                {
+                    commands.push(cmd);
+                }
+            }
+        }
+
+        let target_idx = snap.active_tab.min(self.tabs.len().saturating_sub(1));
+        let _ = self.tabs.switch_to(target_idx, self.viewport_width);
+        let w = self.viewport_width;
+        let tv = self.theme_version;
+        let theme = &self.theme;
+        let _ = self.tabs.active_mut().ensure_layout_with_theme(w, tv, theme);
+
+        let count = self.tabs.len();
+        self.status_message = format!("Restored session ({count} tabs)");
+        self.push_toast(
+            format!("Restored {count} tab(s) from previous session"),
+            ToastLevel::Info,
+        );
+        commands
+    }
+
+    fn frame_areas(&self) -> (Rect, Rect, Option<Rect>, Rect) {
+        let area = Rect::new(0, 0, self.terminal_width, self.terminal_height);
+        let rows = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([
+                Constraint::Length(1),
+                Constraint::Length(3),
+                Constraint::Min(1),
+                Constraint::Length(1),
+            ])
+            .split(area);
+
+        if self.outline_visible() {
+            let cols = Layout::default()
+                .direction(Direction::Horizontal)
+                .constraints([Constraint::Length(OUTLINE_PANE_WIDTH), Constraint::Min(10)])
+                .split(rows[2]);
+            (rows[0], rows[1], Some(cols[0]), cols[1])
+        } else {
+            (rows[0], rows[1], None, rows[2])
+        }
     }
 
     pub fn picker_match_count(&self, kind: PickerKind) -> usize {
@@ -927,6 +1023,28 @@ pub fn map_key(state: &AppState, key: KeyEvent) -> Message {
     }
 }
 
+pub fn map_mouse(_state: &AppState, mouse: MouseEvent) -> Message {
+    match mouse.kind {
+        MouseEventKind::Down(MouseButton::Left) => Message::MouseClick {
+            col: mouse.column,
+            row: mouse.row,
+        },
+        MouseEventKind::Down(MouseButton::Middle) => Message::MouseMiddleClick {
+            col: mouse.column,
+            row: mouse.row,
+        },
+        MouseEventKind::ScrollUp => Message::MouseScrollUp {
+            col: mouse.column,
+            row: mouse.row,
+        },
+        MouseEventKind::ScrollDown => Message::MouseScrollDown {
+            col: mouse.column,
+            row: mouse.row,
+        },
+        _ => Message::Noop,
+    }
+}
+
 fn map_address_key(key: KeyEvent) -> Message {
     if key.modifiers.contains(KeyModifiers::CONTROL) {
         return match key.code {
@@ -1017,6 +1135,9 @@ fn action_to_message(action: BindableAction) -> Message {
         BindableAction::ToggleBookmark => Message::ToggleBookmark,
         BindableAction::CycleTheme => Message::CycleTheme,
         BindableAction::OpenHelp => Message::OpenHelp,
+        BindableAction::ExportMarkdown => Message::ExportMarkdown,
+        BindableAction::ExportPlainText => Message::ExportPlainText,
+        BindableAction::DownloadTarget => Message::DownloadTarget,
     }
 }
 
@@ -1058,6 +1179,7 @@ fn map_outline_key(state: &AppState, key: KeyEvent) -> Message {
             KeyCode::Char('n') => Message::FocusNextField,
             KeyCode::Char('p') => Message::FocusPrevField,
             KeyCode::Char('h') => Message::OpenPicker(PickerKind::History),
+            KeyCode::Char('s') => Message::ExportPlainText,
             _ => Message::Noop,
         };
     }
@@ -1081,6 +1203,8 @@ fn map_outline_key(state: &AppState, key: KeyEvent) -> Message {
         KeyCode::Char('q') => Message::Quit,
         KeyCode::Char('?') => Message::OpenHelp,
         KeyCode::Char('T') => Message::CycleTheme,
+        KeyCode::Char('S') => Message::ExportMarkdown,
+        KeyCode::Char('D') => Message::DownloadTarget,
         KeyCode::Char('j') | KeyCode::Down => Message::OutlineDown,
         KeyCode::Char('k') | KeyCode::Up => Message::OutlineUp,
         KeyCode::Char('g') => Message::PrefixKey('g'),
@@ -1917,6 +2041,253 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
             state.status_message = "Closed picker".to_string();
             None
         }
+        // ==================== Export, Download & Mouse (Phase 7) ====================
+        Message::ExportMarkdown => {
+            let doc = state.tabs.active().active_document().clone();
+            state.status_message = "Exporting Markdown...".to_string();
+            Some(Command::ExportDocument {
+                format: ExportFormat::Markdown,
+                document: Box::new(doc),
+            })
+        }
+        Message::ExportPlainText => {
+            let doc = state.tabs.active().active_document().clone();
+            state.status_message = "Exporting plain text...".to_string();
+            Some(Command::ExportDocument {
+                format: ExportFormat::PlainText,
+                document: Box::new(doc),
+            })
+        }
+        Message::DownloadTarget => {
+            let raw = state
+                .tabs
+                .active()
+                .focused_link_href()
+                .map(str::to_string)
+                .unwrap_or_else(|| state.tabs.active().address.clone());
+            match Url::parse(&raw) {
+                Ok(url) if matches!(url.scheme(), "http" | "https") => {
+                    state.status_message = format!("Downloading {url}...");
+                    state.push_toast(format!("Downloading {url}"), ToastLevel::Info);
+                    Some(Command::DownloadUrl { url })
+                }
+                _ => {
+                    let msg = "Download requires an http(s):// link or page URL".to_string();
+                    state.status_message = msg.clone();
+                    state.push_toast(msg, ToastLevel::Warning);
+                    None
+                }
+            }
+        }
+        Message::MouseClick { col, row } => {
+            let frame_area = Rect::new(0, 0, state.terminal_width, state.terminal_height);
+
+            // 1. Floating Help modal intercepts clicks.
+            if matches!(state.mode, Mode::Help { .. }) {
+                let modal = HelpModal::modal_rect(frame_area);
+                let inside = col >= modal.x
+                    && col < modal.x.saturating_add(modal.width)
+                    && row >= modal.y
+                    && row < modal.y.saturating_add(modal.height);
+                if !inside {
+                    state.mode = Mode::Normal;
+                }
+                return None;
+            }
+
+            // 2. Floating Picker modal intercepts clicks.
+            if let Mode::Picker { kind } = state.mode {
+                let modal_rect = PickerModal::modal_rect(frame_area);
+                let inside = col >= modal_rect.x
+                    && col < modal_rect.x.saturating_add(modal_rect.width)
+                    && row >= modal_rect.y
+                    && row < modal_rect.y.saturating_add(modal_rect.height);
+                if !inside {
+                    state.mode = Mode::Normal;
+                    return None;
+                }
+                let hit_idx = {
+                    let items: Vec<PickerItem<'_>> = match kind {
+                        PickerKind::Bookmarks => state
+                            .bookmarks
+                            .search(&state.picker.query)
+                            .into_iter()
+                            .map(|b| PickerItem {
+                                title: b.title.as_str(),
+                                url: b.url.as_str(),
+                                meta: "★".to_string(),
+                            })
+                            .collect(),
+                        PickerKind::History => state
+                            .global_history
+                            .search(&state.picker.query)
+                            .into_iter()
+                            .map(|h| PickerItem {
+                                title: h.title.as_str(),
+                                url: h.url.as_str(),
+                                meta: format!("{}x", h.visit_count),
+                            })
+                            .collect(),
+                    };
+                    PickerModal::new(kind.label(), &state.picker.query, &items, state.picker.selected)
+                        .item_at_row(frame_area, col, row)
+                };
+                if let Some(idx) = hit_idx {
+                    state.picker.selected = idx;
+                    return update(
+                        state,
+                        Message::PickerSelect {
+                            open_in_new_tab: false,
+                        },
+                    );
+                }
+                return None;
+            }
+
+            let (tab_area, addr_area, outline_area, doc_area) = state.frame_areas();
+
+            // 3. TabBar click -> switch tabs.
+            let clicked_tab = {
+                let items = state.tabs.tab_items();
+                TabBar::new(&items, state.tabs.active_index())
+                    .spinner_frame(state.spinner_frame)
+                    .outline_open(state.outline_visible())
+                    .tab_at_column(tab_area, col, row)
+            };
+            if let Some(idx) = clicked_tab {
+                state.mode = Mode::Normal;
+                return update(state, Message::SelectTab(idx));
+            }
+
+            // 4. AddressBar click -> Back [<], Forward [>], or focus URL editor.
+            if let Some(hit) = AddressBar::hit_test(addr_area, col, row) {
+                return match hit {
+                    AddressBarHit::Back => update(state, Message::HistoryBack),
+                    AddressBarHit::Forward => update(state, Message::HistoryForward),
+                    AddressBarHit::Input => {
+                        if state.mode != Mode::AddressInput {
+                            update(state, Message::OpenAddressBar)
+                        } else {
+                            None
+                        }
+                    }
+                };
+            }
+
+            if state.mode == Mode::AddressInput {
+                state.mode = Mode::Normal;
+            }
+
+            // 5. OutlinePane click -> select & jump directly to heading.
+            if let Some(o_area) = outline_area {
+                let clicked_heading = {
+                    let tab = state.tabs.active();
+                    OutlinePane::new(&tab.current_layout().headings, tab.outline_selected)
+                        .heading_at_row(o_area, col, row)
+                };
+                if let Some(h_idx) = clicked_heading {
+                    state.tabs.active_mut().outline_selected = h_idx;
+                    state.focus = FocusTarget::Outline;
+                    return update(state, Message::OutlineJump { return_focus: true });
+                }
+            }
+
+            // 6. DocumentView click -> focus/follow link or focus/activate form control.
+            if col > doc_area.x
+                && col + 1 < doc_area.x.saturating_add(doc_area.width)
+                && row > doc_area.y
+                && row + 1 < doc_area.y.saturating_add(doc_area.height)
+            {
+                state.focus = FocusTarget::Document;
+                let rel_row = (row - (doc_area.y + 1)) as usize;
+                let rel_col = (col - (doc_area.x + 1)) as usize;
+
+                let (hit_link, hit_field) = {
+                    let tab = state.tabs.active();
+                    let abs_row = tab.scroll_y.saturating_add(rel_row);
+                    let layout = tab.current_layout();
+                    let skip_x = layout
+                        .lines
+                        .get(abs_row)
+                        .is_some_and(|l| l.scrollable_x)
+                        .then_some(tab.scroll_x)
+                        .unwrap_or(0);
+                    let abs_col = rel_col.saturating_add(skip_x);
+                    (layout.link_at(abs_row, abs_col), layout.field_at_row(abs_row))
+                };
+
+                if let Some(link_id) = hit_link {
+                    state.tabs.active_mut().focused_field = None;
+                    state.tabs.active_mut().focused_link = Some(link_id);
+                    return state.follow_link_by_id(link_id, false);
+                }
+                if let Some(field_id) = hit_field {
+                    state.tabs.active_mut().focused_link = None;
+                    state.tabs.active_mut().focused_field = Some(field_id);
+                    return update(state, Message::ActivateFocusedField);
+                }
+            }
+            None
+        }
+        Message::MouseMiddleClick { col, row } => {
+            if state.mode != Mode::Normal {
+                return None;
+            }
+            let (tab_area, _, _, _) = state.frame_areas();
+            let clicked_tab = {
+                let items = state.tabs.tab_items();
+                TabBar::new(&items, state.tabs.active_index())
+                    .spinner_frame(state.spinner_frame)
+                    .outline_open(state.outline_visible())
+                    .tab_at_column(tab_area, col, row)
+            };
+            if let Some(idx) = clicked_tab
+                && let Some((closed_id, closed_tab)) =
+                    state.tabs.close_tab_at(idx, state.viewport_width)
+            {
+                state.status_message = if closed_tab {
+                    format!("Closed tab ({} open, press u to reopen)", state.tabs.len())
+                } else {
+                    "Reset tab to Start Page".to_string()
+                };
+                return Some(Command::AbortTabFetch { tab_id: closed_id });
+            }
+            None
+        }
+        Message::MouseScrollUp { col, row } => {
+            match state.mode {
+                Mode::Help { .. } => return update(state, Message::HelpScrollUp(3)),
+                Mode::Picker { .. } => return update(state, Message::PickerUp),
+                _ => {}
+            }
+            let (_, _, outline_area, _) = state.frame_areas();
+            if let Some(o_area) = outline_area
+                && col >= o_area.x
+                && col < o_area.x.saturating_add(o_area.width)
+                && row >= o_area.y
+                && row < o_area.y.saturating_add(o_area.height)
+            {
+                return update(state, Message::OutlineUp);
+            }
+            update(state, Message::ScrollUp(3))
+        }
+        Message::MouseScrollDown { col, row } => {
+            match state.mode {
+                Mode::Help { .. } => return update(state, Message::HelpScrollDown(3)),
+                Mode::Picker { .. } => return update(state, Message::PickerDown),
+                _ => {}
+            }
+            let (_, _, outline_area, _) = state.frame_areas();
+            if let Some(o_area) = outline_area
+                && col >= o_area.x
+                && col < o_area.x.saturating_add(o_area.width)
+                && row >= o_area.y
+                && row < o_area.y.saturating_add(o_area.height)
+            {
+                return update(state, Message::OutlineDown);
+            }
+            update(state, Message::ScrollDown(3))
+        }
         // ==================== Help & Theme (Phase 6) ====================
         Message::OpenHelp => {
             state.mode = Mode::Help { scroll: 0 };
@@ -2338,7 +2709,8 @@ pub fn view(frame: &mut Frame, state: &AppState) {
             .scroll(tab.scroll_y, max_scroll_y, tab.scroll_x)
             .link_count(tab.active_document().links.len())
             .reader_mode(tab.reader_mode)
-            .loading(tab.loading, state.spinner_frame),
+            .loading(tab.loading, state.spinner_frame)
+            .theme(&state.theme),
         rows[3],
     );
 
@@ -2836,5 +3208,104 @@ mod tests {
         let close = map_key(&state, key(KeyCode::Esc));
         update(&mut state, close);
         assert_eq!(state.mode, Mode::Normal);
+    }
+
+    #[test]
+    fn mouse_clicks_switch_tabs_navigate_address_bar_jump_outline_and_close_tabs() {
+        let mut state = AppState::new(100, 24);
+        update(&mut state, Message::NewTab);
+        assert_eq!(state.tabs.len(), 2);
+        assert_eq!(state.tabs.active_index(), 1);
+
+        // Click first tab on TabBar (row 0, col 2) -> switches back to tab 0
+        update(&mut state, Message::MouseClick { col: 2, row: 0 });
+        assert_eq!(state.tabs.active_index(), 0);
+
+        // Click URL area on AddressBar (row 2, col 20) -> enters AddressInput mode
+        update(&mut state, Message::MouseClick { col: 20, row: 2 });
+        assert_eq!(state.mode, Mode::AddressInput);
+
+        // Click document body -> exits AddressInput
+        update(&mut state, Message::MouseClick { col: 50, row: 10 });
+        assert_eq!(state.mode, Mode::Normal);
+
+        // Open OutlinePane and click 2nd heading row (body starts at y=4, inner at y=5 -> 2nd heading at y=6)
+        update(&mut state, Message::ToggleOutline);
+        assert!(state.outline_visible());
+        update(&mut state, Message::MouseClick { col: 4, row: 6 });
+        assert_eq!(state.tabs.active().outline_selected, 1);
+        assert_eq!(state.focus, FocusTarget::Document);
+
+        // Mouse wheel down scrolls document smoothly
+        let before = state.tabs.active().scroll_y;
+        update(&mut state, Message::MouseScrollDown { col: 50, row: 10 });
+        assert!(state.tabs.active().scroll_y >= before);
+
+        // Middle-click second tab closes it cleanly
+        let abort_cmd = update(&mut state, Message::MouseMiddleClick { col: 20, row: 0 });
+        assert!(matches!(abort_cmd, Some(Command::AbortTabFetch { .. })));
+        assert_eq!(state.tabs.len(), 1);
+    }
+
+    #[test]
+    fn export_download_and_session_restore_commands_work() {
+        let mut state = AppState::new(100, 24);
+
+        let s_msg = map_key(&state, key(KeyCode::Char('S')));
+        let md_cmd = update(&mut state, s_msg);
+        assert!(matches!(
+            md_cmd,
+            Some(Command::ExportDocument {
+                format: ExportFormat::Markdown,
+                ..
+            })
+        ));
+
+        let g_msg = map_key(&state, key(KeyCode::Char('g')));
+        update(&mut state, g_msg);
+        let gs_msg = map_key(&state, key(KeyCode::Char('s')));
+        let txt_cmd = update(&mut state, gs_msg);
+        assert!(matches!(
+            txt_cmd,
+            Some(Command::ExportDocument {
+                format: ExportFormat::PlainText,
+                ..
+            })
+        ));
+
+        update(&mut state, Message::FocusNextLink);
+        let d_msg = map_key(&state, key(KeyCode::Char('D')));
+        let dl_cmd = update(&mut state, d_msg);
+        assert!(matches!(
+            dl_cmd,
+            Some(Command::DownloadUrl { url }) if url.as_str() == "https://example.com/"
+        ));
+
+        let snap = SessionSnapshot {
+            tabs: vec![
+                browser_core::SavedTab {
+                    url: "https://one.example/".to_string(),
+                    title: "One".to_string(),
+                    scroll_y: 5,
+                    scroll_x: 0,
+                    reader_mode: true,
+                },
+                browser_core::SavedTab {
+                    url: "https://two.example/".to_string(),
+                    title: "Two".to_string(),
+                    scroll_y: 10,
+                    scroll_x: 0,
+                    reader_mode: false,
+                },
+            ],
+            active_tab: 1,
+            outline_open: true,
+        };
+        let mut fresh = AppState::new(100, 24);
+        let cmds = fresh.restore_session(snap);
+        assert_eq!(fresh.tabs.len(), 2);
+        assert_eq!(fresh.tabs.active_index(), 1);
+        assert!(fresh.outline_visible());
+        assert_eq!(cmds.len(), 2);
     }
 }

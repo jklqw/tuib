@@ -1,6 +1,6 @@
 use std::{
-    fs::File,
-    io::Read,
+    fs::{self, File},
+    io::{Read, Write},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::Duration,
@@ -18,12 +18,14 @@ use crate::{
     cookies::{CookieJar, SharedCookieJar},
     document::Document,
     error::CoreError,
+    export::{safe_download_filename, unique_output_path},
     forms::{FormMethod, FormSubmission},
     html::parse_html,
 };
 
 pub const DEFAULT_USER_AGENT: &str = "tui-browser/0.1 (minimal terminal browser)";
 pub const DEFAULT_MAX_RESPONSE_BYTES: usize = 5 * 1024 * 1024; // 5 MiB
+pub const DEFAULT_MAX_DOWNLOAD_BYTES: usize = 50 * 1024 * 1024; // 50 MiB
 
 #[derive(Debug, Clone)]
 pub struct HttpConfig {
@@ -32,6 +34,7 @@ pub struct HttpConfig {
     pub request_timeout: Duration,
     pub max_redirects: usize,
     pub max_response_bytes: usize,
+    pub max_download_bytes: usize,
     pub cache: CacheConfig,
     /// Opt-in cookie persistence path. `None` keeps cookies strictly ephemeral in memory.
     pub cookie_file: Option<PathBuf>,
@@ -45,6 +48,7 @@ impl Default for HttpConfig {
             request_timeout: Duration::from_secs(20),
             max_redirects: 10,
             max_response_bytes: DEFAULT_MAX_RESPONSE_BYTES,
+            max_download_bytes: DEFAULT_MAX_DOWNLOAD_BYTES,
             cache: CacheConfig::default(),
             cookie_file: None,
         }
@@ -325,6 +329,85 @@ impl HttpClient {
 
     pub fn save_cookies(&self, path: &Path) -> Result<usize, CoreError> {
         self.cookies.save_to_file(path)
+    }
+
+    /// Streams a remote `http(s)://` resource directly to `output_dir`, deriving a safe
+    /// non-colliding filename and enforcing `max_download_bytes`.
+    pub async fn download_to_dir(
+        &self,
+        url: &Url,
+        output_dir: &Path,
+    ) -> Result<(PathBuf, u64), CoreError> {
+        if !matches!(url.scheme(), "http" | "https") {
+            return Err(CoreError::UnsupportedScheme(url.scheme().to_string()));
+        }
+
+        let mut response = self
+            .client
+            .get(url.as_str())
+            .send()
+            .await
+            .map_err(|e| CoreError::Http(e.to_string()))?;
+
+        let status = response.status().as_u16();
+        let final_url = response.url().clone();
+        if status >= 400 {
+            return Err(CoreError::HttpStatus {
+                status,
+                url: final_url.to_string(),
+            });
+        }
+
+        let max_bytes = self.config.max_download_bytes;
+        if let Some(len) = response.content_length()
+            && len as usize > max_bytes
+        {
+            return Err(CoreError::ResponseTooLarge {
+                limit_bytes: max_bytes,
+            });
+        }
+
+        let ext_hint = response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|raw| {
+                let mime = raw.split(';').next()?.trim().to_ascii_lowercase();
+                match mime.as_str() {
+                    "text/html" => Some("html"),
+                    "text/plain" => Some("txt"),
+                    "application/json" => Some("json"),
+                    "application/pdf" => Some("pdf"),
+                    "image/png" => Some("png"),
+                    "image/jpeg" => Some("jpg"),
+                    _ => None,
+                }
+            });
+
+        let filename = safe_download_filename(&final_url, ext_hint);
+        fs::create_dir_all(output_dir)?;
+        let dest = unique_output_path(output_dir, &filename);
+
+        let mut file = File::create(&dest)?;
+        let mut written: u64 = 0;
+
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|e| CoreError::Http(e.to_string()))?
+        {
+            written = written.saturating_add(chunk.len() as u64);
+            if written as usize > max_bytes {
+                drop(file);
+                let _ = fs::remove_file(&dest);
+                return Err(CoreError::ResponseTooLarge {
+                    limit_bytes: max_bytes,
+                });
+            }
+            file.write_all(&chunk)?;
+        }
+
+        Ok((dest, written))
     }
 
     /// Fetches either an `http(s)://` URL or a local `file://` URL using default cache policy.

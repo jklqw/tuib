@@ -1,7 +1,7 @@
 use ratatui::{
     buffer::Buffer,
     layout::{Constraint, Direction, Layout, Rect},
-    style::{Color, Modifier, Style},
+    style::{Modifier, Style},
     text::{Line, Span},
     widgets::{Block, Borders, Clear, Paragraph, Widget},
 };
@@ -67,6 +67,38 @@ impl<'a> PickerModal<'a> {
     }
 
     /// Returns the terminal cursor position inside the filter input bar.
+    /// Returns the filtered result index under screen coordinate `(col, row)`, if inside the list.
+    pub fn item_at_row(&self, frame_area: Rect, col: u16, row: u16) -> Option<usize> {
+        if self.items.is_empty() {
+            return None;
+        }
+        let modal = Self::modal_rect(frame_area);
+        if modal.width < 12 || modal.height < 6 {
+            return None;
+        }
+        let inner_x = modal.x + 1;
+        let inner_y = modal.y + 1;
+        let inner_w = modal.width.saturating_sub(2);
+        let inner_h = modal.height.saturating_sub(2);
+        if inner_h < 3 || col < inner_x || col >= inner_x + inner_w {
+            return None;
+        }
+        let list_y = inner_y + 2;
+        let list_h = inner_h.saturating_sub(3);
+        if row < list_y || row >= list_y + list_h {
+            return None;
+        }
+        let selected = self.selected.min(self.items.len() - 1);
+        let visible_rows = list_h as usize;
+        let offset = if selected >= visible_rows {
+            selected + 1 - visible_rows
+        } else {
+            0
+        };
+        let idx = offset + (row - list_y) as usize;
+        (idx < self.items.len()).then_some(idx)
+    }
+
     pub fn cursor_position(&self, frame_area: Rect) -> Option<(u16, u16)> {
         let modal = Self::modal_rect(frame_area);
         if modal.width < 12 || modal.height < 6 {
@@ -126,13 +158,13 @@ impl Widget for PickerModal<'_> {
             Span::styled(
                 "Filter: ",
                 Style::default()
-                    .fg(Color::Cyan)
+                    .fg(theme.accent)
                     .add_modifier(Modifier::BOLD),
             ),
             Span::styled(
                 self.query,
                 Style::default()
-                    .fg(Color::White)
+                    .fg(theme.fg)
                     .add_modifier(Modifier::BOLD),
             ),
         ]);
@@ -142,7 +174,7 @@ impl Widget for PickerModal<'_> {
         let sep = "─".repeat(sections[1].width as usize);
         Paragraph::new(Line::from(Span::styled(
             sep,
-            Style::default().fg(Color::DarkGray),
+            Style::default().fg(theme.muted),
         )))
         .render(sections[1], buf);
 
@@ -154,7 +186,7 @@ impl Widget for PickerModal<'_> {
             let empty = Line::from(Span::styled(
                 format!("  {}", self.empty_hint),
                 Style::default()
-                    .fg(Color::DarkGray)
+                    .fg(theme.muted)
                     .add_modifier(Modifier::ITALIC),
             ));
             empty.render(Rect::new(list_area.x, list_area.y, list_area.width, 1), buf);
@@ -233,7 +265,7 @@ impl Widget for PickerModal<'_> {
         // 4. Footer controls hint
         let footer = Line::from(Span::styled(
             "Enter open | Ctrl+t new tab | Del/Ctrl+d delete | Tab switch | Esc close",
-            Style::default().fg(Color::DarkGray),
+            Style::default().fg(theme.muted),
         ));
         Paragraph::new(footer).render(sections[3], buf);
     }

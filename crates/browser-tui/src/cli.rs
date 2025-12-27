@@ -9,7 +9,7 @@ use clap::Parser;
     about = "Minimal, lightweight Basalt-inspired TUI web browser"
 )]
 pub struct Cli {
-    /// Initial URL or local HTML file to open (overrides config homepage)
+    /// Initial URL or local HTML file to open (overrides config homepage & session restore)
     pub target: Option<String>,
 
     /// Path to TOML configuration file (defaults to $XDG_CONFIG_HOME/tui-browser/config.toml)
@@ -32,7 +32,15 @@ pub struct Cli {
     #[arg(long, value_name = "WIDTH")]
     pub dump_layout: Option<u16>,
 
-    /// Apply Reader Mode heuristics when used with `--dump` or `--dump-layout`
+    /// Headless export mode: fetch target and print clean Markdown to stdout, then exit
+    #[arg(long)]
+    pub export_md: bool,
+
+    /// Headless export mode: fetch target and print clean plain text to stdout, then exit
+    #[arg(long)]
+    pub export_txt: bool,
+
+    /// Apply Reader Mode heuristics when used with `--dump`, `--dump-layout`, or `--export-*`
     #[arg(long)]
     pub reader: bool,
 
@@ -40,9 +48,21 @@ pub struct Cli {
     #[arg(long)]
     pub search_engine: Option<String>,
 
-    /// Directory for persistent bookmarks.jsonl and history.jsonl (defaults to $XDG_DATA_HOME/tui-browser)
+    /// Directory for persistent bookmarks.jsonl, history.jsonl, and session.json
     #[arg(long, value_name = "DIR")]
     pub data_dir: Option<PathBuf>,
+
+    /// Directory for exported Markdown/text files and downloads (defaults to OS Downloads dir)
+    #[arg(long, value_name = "DIR")]
+    pub download_dir: Option<PathBuf>,
+
+    /// Disable mouse capture (keyboard-only mode)
+    #[arg(long)]
+    pub no_mouse: bool,
+
+    /// Disable saving and restoring open tabs across restarts
+    #[arg(long)]
+    pub no_session: bool,
 
     /// Disable recording visits into persistent global history
     #[arg(long)]

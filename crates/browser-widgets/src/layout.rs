@@ -1,5 +1,5 @@
 use browser_core::{Block as DocBlock, Document, FormControlKind, FormField, InlineSpan};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Modifier, Style};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::theme::Theme;
@@ -211,6 +211,22 @@ impl DocumentLayout {
             .map(|fc| fc.row)
     }
 
+    /// Returns the `link_id` covering terminal display column `col` on virtual `row`.
+    pub fn link_at(&self, row: usize, col: usize) -> Option<usize> {
+        self.links
+            .iter()
+            .find(|ls| ls.row == row && col >= ls.col_start && col < ls.col_end)
+            .map(|ls| ls.link_id)
+    }
+
+    /// Returns the `field_id` rendered on virtual `row`, if any.
+    pub fn field_at_row(&self, row: usize) -> Option<usize> {
+        self.form_controls
+            .iter()
+            .find(|fc| fc.row == row)
+            .map(|fc| fc.field_id)
+    }
+
     pub fn visible_links(&self, scroll_y: usize, viewport_height: u16) -> Vec<&LinkSpan> {
         let end = scroll_y.saturating_add(viewport_height as usize);
         self.links
@@ -378,7 +394,7 @@ impl<'t> LayoutBuilder<'t> {
                     let mut underline = VirtualLine::empty();
                     underline.push_span(VirtualSpan::new(
                         "═".repeat(heading_width),
-                        Style::default().fg(Color::DarkGray),
+                        Style::default().fg(self.theme.border),
                         None,
                     ));
                     self.lines.push(underline);
@@ -410,7 +426,7 @@ impl<'t> LayoutBuilder<'t> {
                         &styled,
                         Prefix {
                             text: &marker,
-                            style: Style::default().fg(Color::Yellow),
+                            style: Style::default().fg(self.theme.warning),
                         },
                         Prefix {
                             text: &cont_indent,
@@ -427,7 +443,7 @@ impl<'t> LayoutBuilder<'t> {
                 let styled = styled_pieces(spans, quote_base, self.theme);
                 let bar = Prefix {
                     text: "│ ",
-                    style: Style::default().fg(Color::DarkGray),
+                    style: Style::default().fg(self.theme.border),
                 };
                 self.wrap_pieces(&styled, bar, bar);
                 self.push_blank_line();
@@ -486,7 +502,7 @@ impl<'t> LayoutBuilder<'t> {
                 let mut line = VirtualLine::empty();
                 line.push_span(VirtualSpan::new(
                     "─".repeat(self.width),
-                    Style::default().fg(Color::DarkGray),
+                    Style::default().fg(self.theme.border),
                     None,
                 ));
                 self.lines.push(line);
@@ -498,14 +514,14 @@ impl<'t> LayoutBuilder<'t> {
     fn layout_form_control(&mut self, field: &FormField) {
         let row_idx = self.lines.len();
         let label_style = Style::default()
-            .fg(Color::Cyan)
+            .fg(self.theme.accent)
             .add_modifier(Modifier::BOLD);
-        let box_style = Style::default().fg(Color::White);
+        let box_style = Style::default().fg(self.theme.fg);
         let placeholder_style = Style::default()
-            .fg(Color::DarkGray)
+            .fg(self.theme.muted)
             .add_modifier(Modifier::ITALIC);
         let accent_style = Style::default()
-            .fg(Color::Yellow)
+            .fg(self.theme.warning)
             .add_modifier(Modifier::BOLD);
 
         let mut line = VirtualLine::empty();
@@ -529,7 +545,7 @@ impl<'t> LayoutBuilder<'t> {
                     let pad = box_w.saturating_sub(UnicodeWidthStr::width(shown.as_str()));
                     line.push_span(VirtualSpan::new(shown, box_style, None));
                     if pad > 0 {
-                        line.push_span(VirtualSpan::new("_".repeat(pad), Style::default().fg(Color::DarkGray), None));
+                        line.push_span(VirtualSpan::new("_".repeat(pad), Style::default().fg(self.theme.border), None));
                     }
                 }
                 line.push_span(VirtualSpan::new(" ]", accent_style, None));
@@ -553,7 +569,7 @@ impl<'t> LayoutBuilder<'t> {
                     let pad = box_w.saturating_sub(mask_len);
                     line.push_span(VirtualSpan::new(masked, box_style, None));
                     if pad > 0 {
-                        line.push_span(VirtualSpan::new("_".repeat(pad), Style::default().fg(Color::DarkGray), None));
+                        line.push_span(VirtualSpan::new("_".repeat(pad), Style::default().fg(self.theme.border), None));
                     }
                 }
                 line.push_span(VirtualSpan::new(" ]", accent_style, None));
@@ -581,8 +597,8 @@ impl<'t> LayoutBuilder<'t> {
                 line.push_span(VirtualSpan::new(
                     format!("[ {label} ]"),
                     Style::default()
-                        .fg(Color::Black)
-                        .bg(Color::Green)
+                        .fg(self.theme.accent_fg)
+                        .bg(self.theme.success)
                         .add_modifier(Modifier::BOLD),
                     None,
                 ));
@@ -647,9 +663,9 @@ impl<'t> LayoutBuilder<'t> {
             widths
         };
 
-        let border_style = Style::default().fg(Color::DarkGray);
+        let border_style = Style::default().fg(self.theme.border);
         let header_style = Style::default()
-            .fg(Color::Cyan)
+            .fg(self.theme.accent)
             .add_modifier(Modifier::BOLD);
 
         if !headers.is_empty() {
@@ -680,7 +696,7 @@ impl<'t> LayoutBuilder<'t> {
         override_style: Option<Style>,
     ) {
         let row_idx = self.lines.len();
-        let border_style = Style::default().fg(Color::DarkGray);
+        let border_style = Style::default().fg(self.theme.border);
         let mut line = VirtualLine {
             spans: Vec::new(),
             width: 0,
@@ -763,7 +779,7 @@ impl<'t> LayoutBuilder<'t> {
                 let mut sep = VirtualLine::empty();
                 sep.push_span(VirtualSpan::new(
                     format!("  {}", "┄".repeat(divider_width.saturating_sub(2))),
-                    Style::default().fg(Color::DarkGray),
+                    Style::default().fg(self.theme.border),
                     None,
                 ));
                 self.lines.push(sep);
@@ -778,7 +794,7 @@ impl<'t> LayoutBuilder<'t> {
                 let mut pieces = vec![StyledPiece {
                     text: &prefix_str,
                     style: Style::default()
-                        .fg(Color::Cyan)
+                        .fg(self.theme.accent)
                         .add_modifier(Modifier::BOLD),
                     link_id: None,
                 }];
@@ -1328,5 +1344,58 @@ mod tests {
         assert!(!rendered.contains("supersecret"), "password leaked in layout!");
         assert!(rendered.contains("•••••••••••"));
         assert_eq!(layout.row_for_field(0), Some(0));
+    }
+
+    #[test]
+    fn hit_tests_links_and_fields_and_applies_light_theme() {
+        use crate::theme::{Theme, ThemePreset};
+        use browser_core::{Form, FormControlKind, FormField, FormMethod};
+
+        let doc = Document {
+            url: None,
+            title: "HitTest".to_string(),
+            blocks: vec![
+                Block::Paragraph(vec![
+                    InlineSpan::plain("Go "),
+                    InlineSpan::link("Home", 0),
+                ]),
+                Block::FormControl { field_id: 0 },
+            ],
+            links: vec![Link {
+                id: 0,
+                href: Url::parse("https://example.com/").unwrap(),
+                text: "Home".to_string(),
+            }],
+            headings: Vec::new(),
+            anchors: Vec::new(),
+            forms: vec![Form {
+                id: 0,
+                action: Url::parse("https://example.com/").unwrap(),
+                method: FormMethod::Get,
+            }],
+            form_fields: vec![FormField {
+                id: 0,
+                form_id: 0,
+                name: "q".to_string(),
+                label: "Search".to_string(),
+                kind: FormControlKind::Text {
+                    value: String::new(),
+                    placeholder: "query".to_string(),
+                },
+            }],
+            source_html: None,
+        };
+
+        let light = Theme::from_preset(ThemePreset::Light);
+        let layout = DocumentLayout::compute_with_theme(&doc, 40, &light);
+        assert_eq!(layout.link_at(0, 0), None);
+        assert_eq!(layout.link_at(0, 3), Some(0));
+        assert_eq!(layout.link_at(0, 6), Some(0));
+        assert_eq!(layout.link_at(0, 7), None);
+
+        let field_row = layout.row_for_field(0).unwrap();
+        assert_eq!(layout.field_at_row(field_row), Some(0));
+        let link_span = layout.lines[0].spans.iter().find(|s| s.link_id == Some(0)).unwrap();
+        assert_eq!(link_span.style.fg, Some(light.link));
     }
 }

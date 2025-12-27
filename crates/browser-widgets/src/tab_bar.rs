@@ -1,7 +1,7 @@
 use ratatui::{
     buffer::Buffer,
     layout::Rect,
-    style::{Color, Modifier, Style},
+    style::{Modifier, Style},
     text::{Line, Span},
     widgets::{Paragraph, Widget},
 };
@@ -9,7 +9,6 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::{status_bar::SPINNER_FRAMES, theme::Theme};
 
-/// Lightweight descriptor passed to [`TabBar`] for rendering each open tab.
 #[derive(Debug, Clone)]
 pub struct TabItem<'a> {
     pub title: &'a str,
@@ -17,8 +16,6 @@ pub struct TabItem<'a> {
     pub reader_mode: bool,
 }
 
-/// Compact single-line tab strip inspired by minimal TUI workspaces.
-/// Automatically windows around the active tab when 10+ tabs are open.
 pub struct TabBar<'a> {
     tabs: &'a [TabItem<'a>],
     active: usize,
@@ -52,17 +49,33 @@ impl<'a> TabBar<'a> {
         self.theme = Some(theme);
         self
     }
-}
 
-impl Widget for TabBar<'_> {
-    fn render(self, area: Rect, buf: &mut Buffer) {
-        if area.width == 0 || area.height == 0 || self.tabs.is_empty() {
-            return;
+    /// Returns the index of the tab under screen coordinate `(col, row)`, if any.
+    pub fn tab_at_column(&self, area: Rect, col: u16, row: u16) -> Option<usize> {
+        if area.width == 0 || area.height == 0 || self.tabs.is_empty() || row != area.y {
+            return None;
         }
-        let default_theme = Theme::default();
-        let theme = self.theme.unwrap_or(&default_theme);
+        if col < area.x || col >= area.x.saturating_add(area.width) {
+            return None;
+        }
+        let target_x = (col - area.x) as usize;
+        let (formatted, start, end, _) = self.compute_window(area.width as usize);
+        let mut cursor = if start > 0 { 2usize } else { 0usize };
 
-        let max_width = area.width as usize;
+        for (idx, (_, label_w)) in formatted.iter().enumerate().take(end).skip(start) {
+            if idx > start {
+                cursor += 1;
+            }
+            let width = label_w.saturating_sub(1);
+            if target_x >= cursor && target_x < cursor + width {
+                return Some(idx);
+            }
+            cursor += width;
+        }
+        None
+    }
+
+    fn compute_window(&self, max_width: usize) -> (Vec<(String, usize)>, usize, usize, String) {
         let active = self.active.min(self.tabs.len() - 1);
         let right_hint = format!(
             " [{}/{}]{} ",
@@ -81,7 +94,6 @@ impl Widget for TabBar<'_> {
             12
         };
 
-        // Pre-format each tab label so we can compute a clean sliding window around `active`.
         let formatted: Vec<(String, usize)> = self
             .tabs
             .iter()
@@ -98,12 +110,11 @@ impl Widget for TabBar<'_> {
                 }
                 let short = truncate_cols(tab.title, max_title_cols);
                 let label = format!("{prefix}{short} ");
-                let w = UnicodeWidthStr::width(label.as_str()) + 1; // +1 separator
+                let w = UnicodeWidthStr::width(label.as_str()) + 1;
                 (label, w)
             })
             .collect();
 
-        // Expand window outward from `active` until `budget` is filled.
         let mut start = active;
         let mut end = active + 1;
         let mut used = formatted[active].1;
@@ -125,14 +136,31 @@ impl Widget for TabBar<'_> {
             }
         }
 
+        (formatted, start, end, right_hint)
+    }
+}
+
+impl Widget for TabBar<'_> {
+    fn render(self, area: Rect, buf: &mut Buffer) {
+        if area.width == 0 || area.height == 0 || self.tabs.is_empty() {
+            return;
+        }
+        let default_theme = Theme::default();
+        let theme = self.theme.unwrap_or(&default_theme);
+
+        let max_width = area.width as usize;
+        let active = self.active.min(self.tabs.len() - 1);
+        let (formatted, start, end, right_hint) = self.compute_window(max_width);
+        let right_w = UnicodeWidthStr::width(right_hint.as_str());
+
         let mut spans = Vec::new();
         if start > 0 {
-            spans.push(Span::styled("« ", Style::default().fg(Color::Yellow)));
+            spans.push(Span::styled("« ", Style::default().fg(theme.warning)));
         }
 
         for (idx, (label, _)) in formatted.iter().enumerate().take(end).skip(start) {
             if idx > start {
-                spans.push(Span::styled("│", Style::default().fg(Color::DarkGray)));
+                spans.push(Span::styled("│", Style::default().fg(theme.border)));
             }
             let style = if idx == active {
                 Style::default()
@@ -146,7 +174,7 @@ impl Widget for TabBar<'_> {
         }
 
         if end < formatted.len() {
-            spans.push(Span::styled(" »", Style::default().fg(Color::Yellow)));
+            spans.push(Span::styled(" »", Style::default().fg(theme.warning)));
         }
 
         let left_w: usize = spans
@@ -156,10 +184,7 @@ impl Widget for TabBar<'_> {
         if left_w + right_w < max_width {
             spans.push(Span::raw(" ".repeat(max_width - left_w - right_w)));
         }
-        spans.push(Span::styled(
-            right_hint,
-            Style::default().fg(Color::DarkGray),
-        ));
+        spans.push(Span::styled(right_hint, Style::default().fg(theme.muted)));
 
         Paragraph::new(Line::from(spans)).render(area, buf);
     }
@@ -194,9 +219,27 @@ mod tests {
     use super::{TabBar, TabItem};
 
     #[test]
-    fn renders_many_tabs_cleanly_within_narrow_width() {
+    fn renders_and_hit_tests_tabs_cleanly() {
+        let items = vec![
+            TabItem {
+                title: "One",
+                loading: false,
+                reader_mode: false,
+            },
+            TabItem {
+                title: "Two",
+                loading: false,
+                reader_mode: false,
+            },
+        ];
+        let area = Rect::new(0, 0, 80, 1);
+        let bar = TabBar::new(&items, 0);
+        assert_eq!(bar.tab_at_column(area, 2, 0), Some(0));
+        assert_eq!(bar.tab_at_column(area, 11, 0), Some(1));
+        assert_eq!(bar.tab_at_column(area, 2, 1), None);
+
         let titles: Vec<String> = (1..=15).map(|i| format!("Document Title Number {i}")).collect();
-        let items: Vec<TabItem<'_>> = titles
+        let many: Vec<TabItem<'_>> = titles
             .iter()
             .enumerate()
             .map(|(i, t)| TabItem {
@@ -206,10 +249,10 @@ mod tests {
             })
             .collect();
 
-        let mut buf = Buffer::empty(Rect::new(0, 0, 80, 1));
-        TabBar::new(&items, 8)
+        let mut buf = Buffer::empty(area);
+        TabBar::new(&many, 8)
             .outline_open(true)
-            .render(Rect::new(0, 0, 80, 1), &mut buf);
+            .render(area, &mut buf);
 
         let rendered: String = (0..80)
             .map(|x| buf.cell((x, 0)).unwrap().symbol())

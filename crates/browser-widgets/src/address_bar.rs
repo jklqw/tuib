@@ -1,13 +1,20 @@
 use ratatui::{
     buffer::Buffer,
     layout::Rect,
-    style::{Color, Modifier, Style},
+    style::{Modifier, Style},
     text::{Line, Span},
     widgets::{Block, Borders, Paragraph, Widget},
 };
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::{status_bar::SPINNER_FRAMES, theme::Theme};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AddressBarHit {
+    Back,
+    Forward,
+    Input,
+}
 
 pub struct AddressBar<'a> {
     address: &'a str,
@@ -68,8 +75,25 @@ impl<'a> AddressBar<'a> {
         self
     }
 
-    /// Computes the terminal `(x, y)` cursor coordinate inside the address bar
-    /// when `editing` is active, accounting for horizontal scrolling of long URLs.
+    /// Maps a mouse click at `(col, row)` within `area` to Back `[<]`, Forward `[>]`, or URL input.
+    pub fn hit_test(area: Rect, col: u16, row: u16) -> Option<AddressBarHit> {
+        if col < area.x
+            || col >= area.x.saturating_add(area.width)
+            || row < area.y
+            || row >= area.y.saturating_add(area.height)
+        {
+            return None;
+        }
+        let inner_y = area.y.saturating_add(1);
+        if row == inner_y && col == area.x.saturating_add(2) {
+            return Some(AddressBarHit::Back);
+        }
+        if row == inner_y && col == area.x.saturating_add(4) {
+            return Some(AddressBarHit::Forward);
+        }
+        Some(AddressBarHit::Input)
+    }
+
     pub fn cursor_position(&self, area: Rect) -> Option<(u16, u16)> {
         if !self.editing || area.width <= 2 || area.height <= 2 {
             return None;
@@ -93,7 +117,6 @@ impl<'a> AddressBar<'a> {
     }
 
     fn prefix_width(&self) -> usize {
-        // "[< >] " = 6 cols + prefix ("EDIT: " = 6, "URL: " = 5, "[⠋] " = 4)
         let nav_w = 6;
         let state_w = if self.editing {
             6
@@ -122,19 +145,19 @@ impl Widget for AddressBar<'_> {
         let back_style = if self.can_back {
             Style::default().fg(theme.accent).add_modifier(Modifier::BOLD)
         } else {
-            Style::default().fg(Color::DarkGray)
+            Style::default().fg(theme.muted)
         };
         let fwd_style = if self.can_forward {
             Style::default().fg(theme.accent).add_modifier(Modifier::BOLD)
         } else {
-            Style::default().fg(Color::DarkGray)
+            Style::default().fg(theme.muted)
         };
 
         let (prefix, prefix_style) = if self.editing {
             (
                 "EDIT: ".to_string(),
                 Style::default()
-                    .fg(Color::Green)
+                    .fg(theme.success)
                     .add_modifier(Modifier::BOLD),
             )
         } else if self.loading {
@@ -142,11 +165,11 @@ impl Widget for AddressBar<'_> {
             (
                 format!("[{glyph}] "),
                 Style::default()
-                    .fg(Color::Yellow)
+                    .fg(theme.warning)
                     .add_modifier(Modifier::BOLD),
             )
         } else {
-            ("URL: ".to_string(), Style::default().fg(Color::DarkGray))
+            ("URL: ".to_string(), Style::default().fg(theme.muted))
         };
 
         let inner_w = area.width.saturating_sub(2) as usize;
@@ -160,25 +183,25 @@ impl Widget for AddressBar<'_> {
         };
 
         let mut spans = vec![
-            Span::styled("[", Style::default().fg(Color::DarkGray)),
+            Span::styled("[", Style::default().fg(theme.muted)),
             Span::styled("<", back_style),
             Span::raw(" "),
             Span::styled(">", fwd_style),
-            Span::styled("] ", Style::default().fg(Color::DarkGray)),
+            Span::styled("] ", Style::default().fg(theme.muted)),
             Span::styled(prefix, prefix_style),
         ];
         if self.bookmarked && !self.editing {
             spans.push(Span::styled(
                 "★ ",
                 Style::default()
-                    .fg(Color::Yellow)
+                    .fg(theme.warning)
                     .add_modifier(Modifier::BOLD),
             ));
         }
         spans.push(Span::styled(
             displayed_text,
             Style::default()
-                .fg(Color::White)
+                .fg(theme.fg)
                 .add_modifier(Modifier::BOLD),
         ));
         let line = Line::from(spans);
@@ -239,4 +262,18 @@ fn slice_display_window(text: &str, skip_cols: usize, max_cols: usize) -> String
         col = ch_end;
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hit_tests_back_forward_and_input_regions() {
+        let area = Rect::new(0, 1, 60, 3);
+        assert_eq!(AddressBar::hit_test(area, 2, 2), Some(AddressBarHit::Back));
+        assert_eq!(AddressBar::hit_test(area, 4, 2), Some(AddressBarHit::Forward));
+        assert_eq!(AddressBar::hit_test(area, 15, 2), Some(AddressBarHit::Input));
+        assert_eq!(AddressBar::hit_test(area, 15, 0), None);
+    }
 }

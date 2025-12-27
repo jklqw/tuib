@@ -1,16 +1,21 @@
-# tui-browser example configuration
+# tui-browser example configuration (v0.2.0)
 # Copy to: $XDG_CONFIG_HOME/tui-browser/config.toml (e.g., ~/.config/tui-browser/config.toml)
 # Every field is optional — launching without a config file works out of the box.
 
 homepage = "about:start"
 search_engine = "https://lite.duckduckgo.com/lite/?q={query}"
-user_agent = "tui-browser/0.1 (minimal terminal browser)"
+user_agent = "tui-browser/0.2 (minimal terminal browser)"
 timeout_secs = 20
-max_response_bytes = 5242880 # 5 MiB cap per response
+max_response_bytes = 5242880 # 5 MiB cap per page response
 
 cache_enabled = true
 cache_max_mb = 16
 record_history = true
+mouse_enabled = true
+restore_session = true
+
+# Optional directory for Markdown/plain-text exports and file downloads
+# download_dir = "/home/user/Downloads"
 
 # Opt-in persistent cookie file (saved with 0600 permissions; ephemeral if omitted)
 # cookie_file = "/home/user/.local/share/tui-browser/cookies.tsv"
@@ -32,3 +37,5 @@ preset = "default"
 # quit = "Q"
 # help = "?"
 # cycle_theme = "T"
+# export_markdown = "S"
+# download = "D"

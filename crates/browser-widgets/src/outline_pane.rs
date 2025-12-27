@@ -1,7 +1,7 @@
 use ratatui::{
     buffer::Buffer,
     layout::Rect,
-    style::{Color, Modifier, Style},
+    style::{Modifier, Style},
     text::{Line, Span},
     widgets::{Block, Borders, Widget},
 };
@@ -43,6 +43,29 @@ impl<'a> OutlinePane<'a> {
         self.theme = Some(theme);
         self
     }
+
+    /// Returns the heading index under screen coordinate `(col, row)` inside `area`.
+    pub fn heading_at_row(&self, area: Rect, col: u16, row: u16) -> Option<usize> {
+        if self.headings.is_empty() || area.width < 3 || area.height < 3 {
+            return None;
+        }
+        let inner_x = area.x + 1;
+        let inner_y = area.y + 1;
+        let inner_w = area.width.saturating_sub(2);
+        let inner_h = area.height.saturating_sub(2);
+        if col < inner_x || col >= inner_x + inner_w || row < inner_y || row >= inner_y + inner_h {
+            return None;
+        }
+        let selected = self.selected.min(self.headings.len() - 1);
+        let visible_rows = inner_h as usize;
+        let offset = if selected >= visible_rows {
+            selected + 1 - visible_rows
+        } else {
+            0
+        };
+        let idx = offset + (row - inner_y) as usize;
+        (idx < self.headings.len()).then_some(idx)
+    }
 }
 
 impl Widget for OutlinePane<'_> {
@@ -77,7 +100,7 @@ impl Widget for OutlinePane<'_> {
             let msg = Line::from(Span::styled(
                 "(no headings)",
                 Style::default()
-                    .fg(Color::DarkGray)
+                    .fg(theme.muted)
                     .add_modifier(Modifier::ITALIC),
             ));
             msg.render(Rect::new(inner.x, inner.y, inner.width, 1), buf);

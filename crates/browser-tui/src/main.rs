@@ -10,8 +10,9 @@ mod terminal;
 use std::{collections::HashMap, io, path::PathBuf, process::ExitCode, time::Duration};
 
 use browser_core::{
-    BookmarkStore, CacheConfig, Document, GlobalHistoryStore, HttpClient, HttpConfig,
-    normalize_target,
+    BookmarkStore, CacheConfig, Document, ExportFormat, GlobalHistoryStore, HttpClient, HttpConfig,
+    SessionSnapshot, export_document, normalize_target, sanitize_filename, unique_output_path,
+    write_export_file,
 };
 use browser_widgets::{DocumentLayout, Theme, ThemePreset, ToastLevel};
 use clap::Parser;
@@ -19,7 +20,7 @@ use tokio::task::JoinHandle;
 use tracing::{error, info, warn};
 
 use crate::{
-    app::{AppState, Command, Message, map_key, update, view},
+    app::{AppState, Command, Message, map_key, map_mouse, update, view},
     cli::Cli,
     config::{ResolvedKeybindings, load_config, render_default_config_toml},
     event::{AppEvent, Event, EventLoop},
@@ -30,20 +31,30 @@ use crate::{
 struct StoragePaths {
     bookmarks: PathBuf,
     history: PathBuf,
+    session: PathBuf,
+    downloads: PathBuf,
 }
 
 impl StoragePaths {
-    fn from_dir(dir: PathBuf) -> Self {
+    fn new(data_dir: PathBuf, download_dir: PathBuf) -> Self {
         Self {
-            bookmarks: dir.join("bookmarks.jsonl"),
-            history: dir.join("history.jsonl"),
+            bookmarks: data_dir.join("bookmarks.jsonl"),
+            history: data_dir.join("history.jsonl"),
+            session: data_dir.join("session.json"),
+            downloads: download_dir,
         }
     }
 
-    fn default_dir() -> PathBuf {
+    fn default_data_dir() -> PathBuf {
         dirs::data_local_dir()
             .unwrap_or_else(std::env::temp_dir)
             .join("tui-browser")
+    }
+
+    fn default_download_dir() -> PathBuf {
+        dirs::download_dir()
+            .or_else(dirs::home_dir)
+            .unwrap_or_else(|| PathBuf::from("."))
     }
 }
 
@@ -73,6 +84,10 @@ async fn main() -> ExitCode {
     let cookie_file = cli.cookie_file.or(cfg.cookie_file);
     let search_engine = cli.search_engine.unwrap_or(cfg.search_engine);
     let record_history = !cli.no_history && cfg.record_history;
+    let mouse_enabled = !cli.no_mouse && cfg.mouse_enabled;
+    let restore_session = !cli.no_session && cfg.restore_session;
+    let cli_target_explicit = cli.target.is_some();
+
     let initial_target = cli.target.or_else(|| {
         let hp = cfg.homepage.trim();
         if hp.is_empty() || hp.eq_ignore_ascii_case("about:start") {
@@ -108,9 +123,14 @@ async fn main() -> ExitCode {
     if cli.dump {
         return run_dump(&client, initial_target, cli.reader).await;
     }
-
     if let Some(width) = cli.dump_layout {
         return run_dump_layout(&client, initial_target, width, cli.reader).await;
+    }
+    if cli.export_md {
+        return run_export(&client, initial_target, cli.reader, ExportFormat::Markdown).await;
+    }
+    if cli.export_txt {
+        return run_export(&client, initial_target, cli.reader, ExportFormat::PlainText).await;
     }
 
     if let Err(err) = logging::init(cli.log_file) {
@@ -122,16 +142,29 @@ async fn main() -> ExitCode {
         warn!(warning = %w, "configuration warning");
     }
 
-    let data_dir = cli.data_dir.unwrap_or_else(StoragePaths::default_dir);
-    let storage_paths = StoragePaths::from_dir(data_dir);
+    let data_dir = cli.data_dir.unwrap_or_else(StoragePaths::default_data_dir);
+    let download_dir = cli
+        .download_dir
+        .or(cfg.download_dir)
+        .unwrap_or_else(StoragePaths::default_download_dir);
+    let storage_paths = StoragePaths::new(data_dir, download_dir);
 
-    info!(target = ?initial_target, theme = theme.name, "starting tui-browser");
+    info!(
+        target = ?initial_target,
+        theme = theme.name,
+        mouse_enabled,
+        restore_session,
+        "starting tui-browser"
+    );
     let exit = match run_tui(
         client.clone(),
         initial_target,
+        cli_target_explicit,
         search_engine,
         storage_paths,
         record_history,
+        mouse_enabled,
+        restore_session,
         theme_preset,
         theme,
         keybindings,
@@ -203,6 +236,23 @@ async fn run_dump_layout(
     ExitCode::SUCCESS
 }
 
+async fn run_export(
+    client: &HttpClient,
+    target: Option<String>,
+    reader: bool,
+    format: ExportFormat,
+) -> ExitCode {
+    let doc = match load_target_or_welcome(client, target, reader).await {
+        Ok(d) => d,
+        Err(msg) => {
+            eprintln!("error: {msg}");
+            return ExitCode::FAILURE;
+        }
+    };
+    print!("{}", export_document(&doc, format));
+    ExitCode::SUCCESS
+}
+
 async fn load_target_or_welcome(
     client: &HttpClient,
     target: Option<String>,
@@ -229,9 +279,12 @@ async fn load_target_or_welcome(
 async fn run_tui(
     client: HttpClient,
     initial_target: Option<String>,
+    cli_target_explicit: bool,
     search_engine: String,
     storage_paths: StoragePaths,
     record_history: bool,
+    mouse_enabled: bool,
+    restore_session: bool,
     theme_preset: ThemePreset,
     theme: Theme,
     keybindings: ResolvedKeybindings,
@@ -253,7 +306,7 @@ async fn run_tui(
         }
     };
 
-    let mut terminal = TerminalGuard::enter();
+    let mut terminal = TerminalGuard::enter(mouse_enabled);
     let initial_size = terminal.size()?;
     let mut state = AppState::with_runtime(
         initial_size.width,
@@ -275,7 +328,29 @@ async fn run_tui(
     let mut events = EventLoop::new(Duration::from_millis(100));
     let mut inflight: HashMap<u64, JoinHandle<()>> = HashMap::new();
 
-    if let Some(target) = initial_target
+    let mut restored_any = false;
+    if restore_session && !cli_target_explicit {
+        match SessionSnapshot::load_from_file(&storage_paths.session) {
+            Ok(snap) if !snap.tabs.is_empty() => {
+                restored_any = true;
+                for cmd in state.restore_session(snap) {
+                    spawn_command(
+                        cmd,
+                        &client,
+                        &storage_paths,
+                        external_opener.as_deref(),
+                        events.sender(),
+                        &mut inflight,
+                    );
+                }
+            }
+            Ok(_) => {}
+            Err(err) => warn!(error = %err, "failed to load saved session"),
+        }
+    }
+
+    if !restored_any
+        && let Some(target) = initial_target
         && let Some(cmd) = update(&mut state, Message::Navigate(target))
     {
         spawn_command(
@@ -297,6 +372,13 @@ async fn run_tui(
 
         let msg = match event {
             Event::Key(key) => map_key(&state, key),
+            Event::Mouse(mouse) => {
+                if mouse_enabled {
+                    map_mouse(&state, mouse)
+                } else {
+                    Message::Noop
+                }
+            }
             Event::Resize(w, h) => Message::Resize(w, h),
             Event::Tick => Message::Tick,
             Event::App(AppEvent::PageLoaded {
@@ -341,6 +423,14 @@ async fn run_tui(
     for (_, handle) in inflight.drain() {
         handle.abort();
     }
+
+    if restore_session {
+        let snap = state.to_session_snapshot();
+        if let Err(err) = snap.save_to_file(&storage_paths.session) {
+            warn!(error = %err, "failed to save session snapshot");
+        }
+    }
+
     Ok(())
 }
 
@@ -460,6 +550,34 @@ fn spawn_command(
                 if let Err(err) = store.save_to_file(&path) {
                     warn!(error = %err, path = %path.display(), "failed to save global history");
                 }
+            });
+        }
+        Command::ExportDocument { format, document } => {
+            let out_dir = storage_paths.downloads.clone();
+            tokio::task::spawn_blocking(move || {
+                let stem = sanitize_filename(&document.title, 64);
+                let filename = format!("{stem}.{}", format.extension());
+                let dest = unique_output_path(&out_dir, &filename);
+                let content = export_document(&document, format);
+                let note = match write_export_file(&dest, &content) {
+                    Ok(()) => format!("Saved {}", dest.display()),
+                    Err(err) => format!("Export failed: {err}"),
+                };
+                let _ = tx.send(Event::App(AppEvent::StatusNote(note)));
+            });
+        }
+        Command::DownloadUrl { url } => {
+            let client = client.clone();
+            let out_dir = storage_paths.downloads.clone();
+            tokio::spawn(async move {
+                let note = match client.download_to_dir(&url, &out_dir).await {
+                    Ok((path, bytes)) => {
+                        let kb = (bytes as f64) / 1024.0;
+                        format!("Downloaded {} ({kb:.1} KiB)", path.display())
+                    }
+                    Err(err) => format!("Download failed: {err}"),
+                };
+                let _ = tx.send(Event::App(AppEvent::StatusNote(note)));
             });
         }
         Command::CopyToClipboard { text, label } => {

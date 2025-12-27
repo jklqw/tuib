@@ -1,7 +1,7 @@
 use ratatui::{
     buffer::Buffer,
     layout::Rect,
-    style::{Color, Modifier, Style},
+    style::{Modifier, Style},
     text::{Line, Span},
     widgets::{Block, Borders, Widget},
 };
@@ -144,6 +144,7 @@ impl Widget for DocumentView<'_> {
                 skip_x,
                 inner.width as usize,
                 self.focused_link,
+                theme,
             );
             let row_area = Rect::new(inner.x, y, inner.width, 1);
             Line::from(spans).render(row_area, buf);
@@ -216,10 +217,10 @@ fn render_search_highlights(
 ) {
     let visible_end = scroll_y.saturating_add(inner.height as usize);
     let inactive_style = Style::default()
-        .fg(Color::Black)
+        .fg(theme.hint_fg)
         .bg(theme.search_bg);
     let active_style = Style::default()
-        .fg(Color::White)
+        .fg(theme.accent_fg)
         .bg(theme.search_active_bg)
         .add_modifier(Modifier::BOLD);
 
@@ -379,6 +380,7 @@ pub(crate) fn slice_spans_horizontally(
     skip_cols: usize,
     max_cols: usize,
     focused_link: Option<usize>,
+    theme: &Theme,
 ) -> Vec<Span<'static>> {
     if max_cols == 0 {
         return Vec::new();
@@ -401,8 +403,8 @@ pub(crate) fn slice_spans_horizontally(
         let mut style = span.style;
         if focused_link.is_some() && span.link_id == focused_link {
             style = style
-                .fg(Color::Black)
-                .bg(Color::Cyan)
+                .fg(theme.accent_fg)
+                .bg(theme.accent)
                 .add_modifier(Modifier::BOLD);
         }
 
@@ -464,7 +466,7 @@ mod tests {
     #[test]
     fn slices_ascii_and_wide_chars_horizontally_without_overflow() {
         let spans = vec![VirtualSpan::new("ab日本cd", Style::default(), None)];
-        let sliced = slice_spans_horizontally(&spans, 3, 4, None);
+        let sliced = slice_spans_horizontally(&spans, 3, 4, None, &crate::theme::Theme::default());
         let text: String = sliced.iter().map(|s| s.content.as_ref()).collect();
         assert_eq!(text, " 本c");
     }

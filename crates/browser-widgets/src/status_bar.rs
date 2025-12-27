@@ -6,14 +6,16 @@ use ratatui::{
     widgets::{Paragraph, Widget},
 };
 
+use crate::theme::Theme;
+
 pub const SPINNER_FRAMES: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
 pub struct StatusBar<'a> {
     mode: &'a str,
-    mode_bg: Color,
+    mode_bg: Option<Color>,
     message: &'a str,
     link_preview: Option<&'a str>,
-    hint_input: Option<(&'a str, bool)>, // (typed, open_in_new_tab)
+    hint_input: Option<(&'a str, bool)>,
     search_input: Option<&'a str>,
     search_summary: Option<(&'a str, Option<usize>, usize)>,
     scroll_y: usize,
@@ -23,13 +25,14 @@ pub struct StatusBar<'a> {
     reader_mode: bool,
     loading: bool,
     spinner_frame: usize,
+    theme: Option<&'a Theme>,
 }
 
 impl<'a> StatusBar<'a> {
     pub fn new(mode: &'a str, message: &'a str) -> Self {
         Self {
             mode,
-            mode_bg: Color::Cyan,
+            mode_bg: None,
             message,
             link_preview: None,
             hint_input: None,
@@ -42,11 +45,12 @@ impl<'a> StatusBar<'a> {
             reader_mode: false,
             loading: false,
             spinner_frame: 0,
+            theme: None,
         }
     }
 
     pub fn mode_color(mut self, color: Color) -> Self {
-        self.mode_bg = color;
+        self.mode_bg = Some(color);
         self
     }
 
@@ -95,6 +99,11 @@ impl<'a> StatusBar<'a> {
         self
     }
 
+    pub fn theme(mut self, theme: &'a Theme) -> Self {
+        self.theme = Some(theme);
+        self
+    }
+
     fn position_label(&self) -> String {
         if self.max_scroll_y == 0 {
             "All".to_string()
@@ -111,12 +120,16 @@ impl<'a> StatusBar<'a> {
 
 impl Widget for StatusBar<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
+        let default_theme = Theme::default();
+        let theme = self.theme.unwrap_or(&default_theme);
+        let badge_bg = self.mode_bg.unwrap_or(theme.accent);
+
         let mut spans = vec![
             Span::styled(
                 format!(" {} ", self.mode),
                 Style::default()
-                    .fg(Color::Black)
-                    .bg(self.mode_bg)
+                    .fg(theme.accent_fg)
+                    .bg(badge_bg)
                     .add_modifier(Modifier::BOLD),
             ),
             Span::raw(" "),
@@ -127,7 +140,7 @@ impl Widget for StatusBar<'_> {
             spans.push(Span::styled(
                 format!("{glyph} "),
                 Style::default()
-                    .fg(Color::Yellow)
+                    .fg(theme.warning)
                     .add_modifier(Modifier::BOLD),
             ));
         }
@@ -136,7 +149,7 @@ impl Widget for StatusBar<'_> {
             spans.push(Span::styled(
                 format!("/{query}_"),
                 Style::default()
-                    .fg(Color::Magenta)
+                    .fg(theme.search_active_bg)
                     .add_modifier(Modifier::BOLD),
             ));
             if let Some((_, active, total)) = self.search_summary {
@@ -145,49 +158,46 @@ impl Widget for StatusBar<'_> {
                 } else {
                     format!("  [{}/{total} matches]", active.map(|i| i + 1).unwrap_or(1))
                 };
-                spans.push(Span::styled(count_label, Style::default().fg(Color::Yellow)));
+                spans.push(Span::styled(count_label, Style::default().fg(theme.warning)));
             }
             spans.push(Span::styled(
                 "  (Enter confirm, Esc clear)",
-                Style::default().fg(Color::DarkGray),
+                Style::default().fg(theme.muted),
             ));
         } else if let Some((typed, new_tab)) = self.hint_input {
             let target_label = if new_tab { "New-Tab Hint" } else { "Hint" };
             spans.push(Span::styled(
                 format!("{target_label}: {typed} "),
                 Style::default()
-                    .fg(Color::Yellow)
+                    .fg(theme.warning)
                     .add_modifier(Modifier::BOLD),
             ));
             spans.push(Span::styled(
                 "(type badge letters, Esc cancel)",
-                Style::default().fg(Color::DarkGray),
+                Style::default().fg(theme.muted),
             ));
         } else if let Some(target_url) = self.link_preview {
             spans.push(Span::styled(
                 "-> ",
                 Style::default()
-                    .fg(Color::Cyan)
+                    .fg(theme.accent)
                     .add_modifier(Modifier::BOLD),
             ));
+            spans.push(Span::styled(target_url, Style::default().fg(theme.link)));
             spans.push(Span::styled(
-                target_url,
-                Style::default().fg(Color::LightBlue),
-            ));
-            spans.push(Span::styled(
-                "  [Enter follow | gf new tab | Y copy | O ext]",
-                Style::default().fg(Color::DarkGray),
+                "  [Enter follow | gf tab | D dl | Y copy | O ext]",
+                Style::default().fg(theme.muted),
             ));
         } else {
             if self.reader_mode {
                 spans.push(Span::styled(
                     "[READER] ",
                     Style::default()
-                        .fg(Color::Green)
+                        .fg(theme.success)
                         .add_modifier(Modifier::BOLD),
                 ));
             }
-            spans.push(Span::styled(self.message, Style::default().fg(Color::Gray)));
+            spans.push(Span::styled(self.message, Style::default().fg(theme.quote)));
 
             let mut meta = vec![self.position_label()];
             if self.scroll_x > 0 {
@@ -201,11 +211,11 @@ impl Widget for StatusBar<'_> {
                 }
             }
             meta.push(format!("{} links", self.link_count));
-            meta.push("? help | T theme | B bkmk | gh hist | q quit".to_string());
+            meta.push("? help | S save | D dl | T theme | q quit".to_string());
 
             spans.push(Span::styled(
                 format!("  [{}]", meta.join(" | ")),
-                Style::default().fg(Color::DarkGray),
+                Style::default().fg(theme.muted),
             ));
         }
 

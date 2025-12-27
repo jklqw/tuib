@@ -94,6 +94,8 @@ fn help_sections() -> &'static [(&'static str, &'static [(&'static str, &'static
                 ("B / gh (Ctrl+h)", "Open fuzzy-filter Bookmarks / Global History modal"),
                 ("T", "Cycle color theme preset (default / dark / light)"),
                 ("gc / gC", "Clear LRU HTTP cache / clear session cookies"),
+                ("S / gs / D", "Export Markdown / Plain Text / Download link or page"),
+                ("Mouse click / wheel", "Click tabs, [< >], outline, links; scroll wheel"),
                 ("y / Y / O (gx)", "Copy page URL / copy focused link / open externally"),
                 ("? / Esc / q (Ctrl+c)", "Toggle help / clear focus / quit cleanly"),
             ],
