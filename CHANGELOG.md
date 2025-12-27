@@ -2,6 +2,11 @@
 
 All notable milestones of `tui-browser`, organized by incremental development phase.
 
+## [1.4.0] — Phase 11: Command Palette, Address Bar Bangs & Code/Visual Yank
+- **Vim-Style Command Palette (`:` Mode, `browser-tui::palette`):** Interactive `:` command prompt in the status bar with Tab completion, command history (`Up`/`Down`), and commands including `:open`, `:tabopen`, `:cdp`, `:cdp-visible`, `:verify`, `:export md|txt`, `:download`, `:theme <default|dark|light>`, `:reader`, `:source`, `:outline`, `:yc`, `:visual`, `:clear-cache`, `:clear-cookies`, `:<line>`, and `:q`.
+- **Address Bar Bangs & Aliases (`browser-core::navigation` + `[bangs]`):** Built-in smart bangs (`!gh owner/repo`, `!cf 1900A`, `!cf 1900`, `!w`, `!crates`, `!docs`, `!mdn`, `!arxiv 2401.12345`, `!ddg`) plus custom `[bangs]` templates in `config.toml`.
+- **Code/Math Block Yank & Visual Line Selection (`c` / `gy` and `gv`):** Tracks code and display-math block row spans (`YankBlockRow`) for one-key clipboard yanking of the nearest visible `<pre>`/math block, plus `gv` Visual line-selection mode with `▌` gutter highlights (`j`/`k` select, `y`/`Enter` yank, `Esc` cancel).
+
 ## [1.3.1] — Fix `browser-tui` Build & Test Borrow Errors
 - Moved `data_dir` resolution above `cdp_config` and fixed `in_flight` -> `inflight` in `crates/browser-tui/src/main.rs`.
 - Resolved two `E0502` borrow-checker conflicts in `crates/browser-tui/src/app.rs` verification unit tests.

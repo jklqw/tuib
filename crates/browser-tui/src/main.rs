@@ -4,6 +4,7 @@ mod config;
 mod event;
 mod external;
 mod logging;
+mod palette;
 mod tabs;
 mod terminal;
 
@@ -190,6 +191,7 @@ async fn main() -> ExitCode {
         theme,
         keybindings,
         cfg.external_opener,
+        cfg.bangs,
         startup_warnings,
     )
     .await
@@ -310,6 +312,7 @@ async fn run_tui(
     theme: Theme,
     keybindings: ResolvedKeybindings,
     external_opener: Option<String>,
+    bangs: HashMap<String, String>,
     startup_warnings: Vec<String>,
 ) -> io::Result<()> {
     let bookmarks = match BookmarkStore::load_from_file(&storage_paths.bookmarks) {
@@ -339,7 +342,8 @@ async fn run_tui(
         theme_preset,
         theme,
         keybindings,
-    );
+    )
+    .with_bangs(bangs);
 
     if let Some(first_warning) = startup_warnings.first() {
         state.status_message = first_warning.clone();

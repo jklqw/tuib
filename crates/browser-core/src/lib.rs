@@ -59,8 +59,8 @@ pub use math::{
     render_tex_display, render_tex_inline, split_math_segments,
 };
 pub use navigation::{
-    DEFAULT_SEARCH_ENGINE_TEMPLATE, History, HistoryEntry, is_same_document_url,
-    resolve_address_input,
+    DEFAULT_SEARCH_ENGINE_TEMPLATE, History, HistoryEntry, builtin_bang_descriptions,
+    is_same_document_url, resolve_address_input, resolve_address_input_with_bangs,
 };
 pub use reader::extract_reader_document;
 pub use sanitize::{sanitize_inline_text, sanitize_terminal_text};

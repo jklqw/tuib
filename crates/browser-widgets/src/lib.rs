@@ -18,7 +18,7 @@ pub use help_modal::HelpModal;
 pub use hints::{HINT_ALPHABET, HintMatch, LinkHint, generate_visible_hints, match_hints};
 pub use layout::{
     AnchorRow, DocumentLayout, FormControlRow, HeadingRow, LayoutCache, LinkSpan, VirtualLine,
-    VirtualSpan,
+    VirtualSpan, YankBlockRow,
 };
 pub use outline_pane::OutlinePane;
 pub use picker_modal::{PickerItem, PickerModal};

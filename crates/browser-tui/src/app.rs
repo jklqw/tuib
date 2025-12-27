@@ -1,7 +1,9 @@
+use std::collections::HashMap;
+
 use browser_core::{
-    BookmarkStore, CachePolicy, ChallengeInfo, Document, ExportFormat, FormControlKind,
-    FormSubmission, GlobalHistoryStore, SessionSnapshot, build_submission, is_same_document_url,
-    resolve_address_input, select_radio, toggle_checkbox,
+    Block as DocBlock, BookmarkStore, CachePolicy, ChallengeInfo, Document, ExportFormat,
+    FormControlKind, FormSubmission, GlobalHistoryStore, SessionSnapshot, build_submission,
+    is_same_document_url, resolve_address_input_with_bangs, select_radio, toggle_checkbox,
 };
 use browser_widgets::{
     AddressBar, AddressBarHit, DocumentView, HelpModal, HintMatch, LinkHint, OutlinePane,
@@ -18,6 +20,7 @@ use url::Url;
 
 use crate::{
     config::{BindableAction, ResolvedKeybindings},
+    palette::{PaletteAction, complete_command, parse_command},
     tabs::{PendingRestore, TabManager},
 };
 
@@ -66,6 +69,13 @@ pub struct VerifyState {
     pub buffer: String,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct CommandPaletteState {
+    pub buffer: String,
+    pub history: Vec<String>,
+    pub history_idx: Option<usize>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToastState {
     pub message: String,
@@ -83,6 +93,8 @@ pub enum Mode {
     Picker { kind: PickerKind },
     Help { scroll: usize },
     Verify,
+    CommandInput,
+    VisualSelect { anchor: usize, cursor: usize },
 }
 
 impl Mode {
@@ -109,6 +121,8 @@ impl Mode {
             } => "HISTORY",
             Mode::Help { .. } => "HELP",
             Mode::Verify => "VERIFY",
+            Mode::CommandInput => "COMMAND",
+            Mode::VisualSelect { .. } => "VISUAL",
         }
     }
 
@@ -125,6 +139,8 @@ impl Mode {
             Mode::Picker { .. } => Color::LightMagenta,
             Mode::Help { .. } => Color::LightCyan,
             Mode::Verify => Color::Yellow,
+            Mode::CommandInput => Color::Magenta,
+            Mode::VisualSelect { .. } => Color::LightGreen,
         }
     }
 }
@@ -394,12 +410,30 @@ pub enum Message {
         tab_id: u64,
         summary: String,
     },
+    // Command Palette & Code/Visual Yank (Phase 11)
+    OpenCommandPalette,
+    CommandChar(char),
+    CommandBackspace,
+    CommandClear,
+    CommandComplete,
+    CommandHistoryPrev,
+    CommandHistoryNext,
+    CommandSubmit,
+    CommandCancel,
+    YankNearestCodeBlock,
+    EnterVisualSelect,
+    VisualMove(isize),
+    VisualTop,
+    VisualBottom,
+    VisualYank,
+    VisualCancel,
     // Help & Theme (Phase 6)
     OpenHelp,
     HelpScrollDown(usize),
     HelpScrollUp(usize),
     HelpClose,
     CycleTheme,
+    SetTheme(ThemePreset),
     // Reader Mode & View Source
     ToggleReaderMode,
     ToggleViewSource,
@@ -444,10 +478,12 @@ pub struct AppState {
     pub link_hints: LinkHintsState,
     pub picker: PickerState,
     pub verify: VerifyState,
+    pub command_palette: CommandPaletteState,
     pub bookmarks: BookmarkStore,
     pub global_history: GlobalHistoryStore,
     pub record_global_history: bool,
     pub search_engine_template: String,
+    pub bangs: HashMap<String, String>,
     pub terminal_width: u16,
     pub terminal_height: u16,
     pub viewport_width: u16,
@@ -504,10 +540,12 @@ impl AppState {
             link_hints: LinkHintsState::default(),
             picker: PickerState::default(),
             verify: VerifyState::default(),
+            command_palette: CommandPaletteState::default(),
             bookmarks,
             global_history,
             record_global_history,
             search_engine_template,
+            bangs: HashMap::new(),
             terminal_width,
             terminal_height,
             viewport_width,
@@ -522,6 +560,11 @@ impl AppState {
             pending_key: None,
             should_quit: false,
         }
+    }
+
+    pub fn with_bangs(mut self, bangs: HashMap<String, String>) -> Self {
+        self.bangs = bangs;
+        self
     }
 
     pub fn push_toast(&mut self, message: impl Into<String>, level: ToastLevel) {
@@ -1103,6 +1146,8 @@ pub fn map_key(state: &AppState, key: KeyEvent) -> Message {
         Mode::Picker { .. } => map_picker_key(key),
         Mode::Help { .. } => map_help_key(key),
         Mode::Verify => map_verify_key(key),
+        Mode::CommandInput => map_command_key(key),
+        Mode::VisualSelect { .. } => map_visual_key(state, key),
         Mode::Normal => match state.focus {
             FocusTarget::Outline => map_outline_key(state, key),
             FocusTarget::Document => map_document_key(state, key),
@@ -1197,6 +1242,50 @@ fn map_form_input_key(key: KeyEvent) -> Message {
     }
 }
 
+fn map_command_key(key: KeyEvent) -> Message {
+    if key.modifiers.contains(KeyModifiers::CONTROL) {
+        return match key.code {
+            KeyCode::Char('u') => Message::CommandClear,
+            KeyCode::Char('p') => Message::CommandHistoryPrev,
+            KeyCode::Char('n') => Message::CommandHistoryNext,
+            _ => Message::Noop,
+        };
+    }
+
+    match key.code {
+        KeyCode::Esc => Message::CommandCancel,
+        KeyCode::Enter => Message::CommandSubmit,
+        KeyCode::Tab => Message::CommandComplete,
+        KeyCode::Backspace => Message::CommandBackspace,
+        KeyCode::Up => Message::CommandHistoryPrev,
+        KeyCode::Down => Message::CommandHistoryNext,
+        KeyCode::Char(c) => Message::CommandChar(c),
+        _ => Message::Noop,
+    }
+}
+
+fn map_visual_key(state: &AppState, key: KeyEvent) -> Message {
+    if key.modifiers.contains(KeyModifiers::CONTROL) {
+        return match key.code {
+            KeyCode::Char('d') => Message::VisualMove(state.half_page() as isize),
+            KeyCode::Char('u') => Message::VisualMove(-(state.half_page() as isize)),
+            _ => Message::Noop,
+        };
+    }
+
+    match key.code {
+        KeyCode::Esc | KeyCode::Char('q') => Message::VisualCancel,
+        KeyCode::Char('y') | KeyCode::Enter => Message::VisualYank,
+        KeyCode::Char('j') | KeyCode::Down => Message::VisualMove(1),
+        KeyCode::Char('k') | KeyCode::Up => Message::VisualMove(-1),
+        KeyCode::PageDown | KeyCode::Char(' ') => Message::VisualMove(state.full_page() as isize),
+        KeyCode::PageUp => Message::VisualMove(-(state.full_page() as isize)),
+        KeyCode::Char('g') | KeyCode::Home => Message::VisualTop,
+        KeyCode::Char('G') | KeyCode::End => Message::VisualBottom,
+        _ => Message::Noop,
+    }
+}
+
 fn map_verify_key(key: KeyEvent) -> Message {
     if key.modifiers.contains(KeyModifiers::CONTROL) {
         return match key.code {
@@ -1248,6 +1337,9 @@ fn action_to_message(action: BindableAction) -> Message {
         BindableAction::DownloadTarget => Message::DownloadTarget,
         BindableAction::ToggleViewSource => Message::ToggleViewSource,
         BindableAction::OpenVerify => Message::OpenVerifyModal,
+        BindableAction::OpenCommandPalette => Message::OpenCommandPalette,
+        BindableAction::YankCodeBlock => Message::YankNearestCodeBlock,
+        BindableAction::VisualSelect => Message::EnterVisualSelect,
     }
 }
 
@@ -1311,6 +1403,7 @@ fn map_outline_key(state: &AppState, key: KeyEvent) -> Message {
 
     match key.code {
         KeyCode::Char('q') => Message::Quit,
+        KeyCode::Char(':') => Message::OpenCommandPalette,
         KeyCode::Char('?') => Message::OpenHelp,
         KeyCode::Char('T') => Message::CycleTheme,
         KeyCode::Char('S') => Message::ExportMarkdown,
@@ -1369,6 +1462,8 @@ fn map_document_key(state: &AppState, key: KeyEvent) -> Message {
             KeyCode::Char('C') => Message::ClearCookies,
             KeyCode::Char('h') => Message::OpenPicker(PickerKind::History),
             KeyCode::Char('V') => Message::AutoVerifyCdp { visible: false },
+            KeyCode::Char('y') => Message::YankNearestCodeBlock,
+            KeyCode::Char('v') => Message::EnterVisualSelect,
             _ => Message::Noop,
         };
     }
@@ -1430,6 +1525,8 @@ fn map_document_key(state: &AppState, key: KeyEvent) -> Message {
         KeyCode::Char('V') => Message::OpenVerifyModal,
         KeyCode::Char('H') => Message::HistoryBack,
         KeyCode::Char('L') => Message::HistoryForward,
+        KeyCode::Char(':') => Message::OpenCommandPalette,
+        KeyCode::Char('c') => Message::YankNearestCodeBlock,
         KeyCode::Char('y') => Message::CopyCurrentUrl,
         KeyCode::Char('Y') => Message::CopyFocusedLinkUrl,
         KeyCode::Char('O') => Message::OpenExternalTarget,
@@ -2610,6 +2707,207 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
             }
             None
         }
+        // ==================== Command Palette & Code/Visual Yank (Phase 11) ====================
+        Message::OpenCommandPalette => {
+            state.command_palette.buffer.clear();
+            state.command_palette.history_idx = None;
+            state.mode = Mode::CommandInput;
+            None
+        }
+        Message::CommandChar(c) => {
+            state.command_palette.buffer.push(c);
+            state.command_palette.history_idx = None;
+            None
+        }
+        Message::CommandBackspace => {
+            state.command_palette.buffer.pop();
+            state.command_palette.history_idx = None;
+            None
+        }
+        Message::CommandClear => {
+            state.command_palette.buffer.clear();
+            state.command_palette.history_idx = None;
+            None
+        }
+        Message::CommandComplete => {
+            if let Some(completed) = complete_command(&state.command_palette.buffer) {
+                state.command_palette.buffer = completed.to_string();
+            }
+            None
+        }
+        Message::CommandHistoryPrev => {
+            let len = state.command_palette.history.len();
+            if len == 0 {
+                return None;
+            }
+            let next_idx = match state.command_palette.history_idx {
+                None => len - 1,
+                Some(idx) => idx.saturating_sub(1),
+            };
+            state.command_palette.history_idx = Some(next_idx);
+            state.command_palette.buffer = state.command_palette.history[next_idx].clone();
+            None
+        }
+        Message::CommandHistoryNext => {
+            let len = state.command_palette.history.len();
+            if let Some(idx) = state.command_palette.history_idx {
+                if idx + 1 < len {
+                    let next_idx = idx + 1;
+                    state.command_palette.history_idx = Some(next_idx);
+                    state.command_palette.buffer = state.command_palette.history[next_idx].clone();
+                } else {
+                    state.command_palette.history_idx = None;
+                    state.command_palette.buffer.clear();
+                }
+            }
+            None
+        }
+        Message::CommandCancel => {
+            state.mode = Mode::Normal;
+            state.status_message = "Command cancelled".to_string();
+            None
+        }
+        Message::CommandSubmit => {
+            let raw = state.command_palette.buffer.trim().to_string();
+            state.mode = Mode::Normal;
+            if raw.is_empty() {
+                return None;
+            }
+            if state
+                .command_palette
+                .history
+                .last()
+                .is_none_or(|prev| prev != &raw)
+            {
+                if state.command_palette.history.len() >= 100 {
+                    state.command_palette.history.remove(0);
+                }
+                state.command_palette.history.push(raw.clone());
+            }
+            state.command_palette.history_idx = None;
+            execute_palette_command(state, &raw)
+        }
+        Message::YankNearestCodeBlock => {
+            let vh = state.viewport_height;
+            let tab = state.tabs.active();
+            let Some(block_row) = tab.current_layout().nearest_yank_block(tab.scroll_y, vh) else {
+                let msg = "No code or math block found on this page".to_string();
+                state.status_message = msg.clone();
+                state.push_toast(msg, ToastLevel::Info);
+                return None;
+            };
+            let label = block_row.label.clone();
+            let text = match tab.active_document().blocks.get(block_row.block_index) {
+                Some(DocBlock::CodeBlock { content, .. }) => content.clone(),
+                Some(DocBlock::MathBlock { raw, rendered }) => {
+                    if raw.trim().is_empty() {
+                        rendered.clone()
+                    } else {
+                        raw.clone()
+                    }
+                }
+                _ => return None,
+            };
+            let line_count = text.lines().count().max(1);
+            let msg = format!("Yanked {label} ({line_count} lines)");
+            state.status_message = msg.clone();
+            state.push_toast(msg, ToastLevel::Success);
+            Some(Command::CopyToClipboard { text })
+        }
+        Message::EnterVisualSelect => {
+            let tab = state.tabs.active();
+            let total = tab.current_layout().line_count();
+            if total == 0 {
+                state.status_message = "Page is empty".to_string();
+                return None;
+            }
+            let row = tab.scroll_y.min(total - 1);
+            state.focus = FocusTarget::Document;
+            state.mode = Mode::VisualSelect {
+                anchor: row,
+                cursor: row,
+            };
+            state.status_message =
+                "VISUAL: j/k select lines, y/Enter yank to clipboard, Esc cancel".to_string();
+            None
+        }
+        Message::VisualMove(delta) => {
+            if let Mode::VisualSelect { anchor, cursor } = state.mode {
+                let total = state.tabs.active().current_layout().line_count();
+                if total == 0 {
+                    state.mode = Mode::Normal;
+                    return None;
+                }
+                let next = if delta >= 0 {
+                    cursor.saturating_add(delta as usize).min(total - 1)
+                } else {
+                    cursor.saturating_sub(delta.unsigned_abs())
+                };
+                state.mode = Mode::VisualSelect {
+                    anchor,
+                    cursor: next,
+                };
+                let vh = state.viewport_height.max(1) as usize;
+                let max_y = state.max_scroll_y();
+                let tab = state.tabs.active_mut();
+                if next < tab.scroll_y {
+                    tab.scroll_y = next;
+                } else if next >= tab.scroll_y.saturating_add(vh) {
+                    tab.scroll_y = next.saturating_sub(vh - 1).min(max_y);
+                }
+                let count = anchor.abs_diff(next) + 1;
+                state.status_message = format!("VISUAL: {count} line(s) selected (y/Enter yank)");
+            }
+            None
+        }
+        Message::VisualTop => {
+            if let Mode::VisualSelect { anchor, .. } = state.mode {
+                state.mode = Mode::VisualSelect { anchor, cursor: 0 };
+                state.tabs.active_mut().scroll_y = 0;
+                let count = anchor + 1;
+                state.status_message = format!("VISUAL: {count} line(s) selected (y/Enter yank)");
+            }
+            None
+        }
+        Message::VisualBottom => {
+            if let Mode::VisualSelect { anchor, .. } = state.mode {
+                let total = state.tabs.active().current_layout().line_count();
+                if total > 0 {
+                    let last = total - 1;
+                    state.mode = Mode::VisualSelect {
+                        anchor,
+                        cursor: last,
+                    };
+                    let max_y = state.max_scroll_y();
+                    state.tabs.active_mut().scroll_y = max_y;
+                    let count = anchor.abs_diff(last) + 1;
+                    state.status_message =
+                        format!("VISUAL: {count} line(s) selected (y/Enter yank)");
+                }
+            }
+            None
+        }
+        Message::VisualYank => {
+            let Mode::VisualSelect { anchor, cursor } = state.mode else {
+                return None;
+            };
+            state.mode = Mode::Normal;
+            let text = state
+                .tabs
+                .active()
+                .current_layout()
+                .extract_plain_lines(anchor, cursor);
+            let count = anchor.abs_diff(cursor) + 1;
+            let msg = format!("Yanked {count} selected line(s)");
+            state.status_message = msg.clone();
+            state.push_toast(msg, ToastLevel::Success);
+            Some(Command::CopyToClipboard { text })
+        }
+        Message::VisualCancel => {
+            state.mode = Mode::Normal;
+            state.status_message = "Exited Visual selection".to_string();
+            None
+        }
         // ==================== Help & Theme (Phase 6) ====================
         Message::OpenHelp => {
             state.mode = Mode::Help { scroll: 0 };
@@ -2633,8 +2931,12 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
             None
         }
         Message::CycleTheme => {
-            state.theme_preset = state.theme_preset.next();
-            state.theme = Theme::from_preset(state.theme_preset);
+            let next = state.theme_preset.next();
+            update(state, Message::SetTheme(next))
+        }
+        Message::SetTheme(preset) => {
+            state.theme_preset = preset;
+            state.theme = Theme::from_preset(preset);
             state.theme_version = state.theme_version.wrapping_add(1);
             let w = state.viewport_width;
             let tv = state.theme_version;
@@ -2813,7 +3115,11 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
                     CachePolicy::Default,
                 );
             }
-            match resolve_address_input(&raw, &state.search_engine_template) {
+            match resolve_address_input_with_bangs(
+                &raw,
+                &state.search_engine_template,
+                &state.bangs,
+            ) {
                 Ok(url) => state.navigate_tab_to_url(tab_id, url, true, None, CachePolicy::Default),
                 Err(err) => {
                     let vw = state.viewport_width;
@@ -2989,6 +3295,87 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
     }
 }
 
+fn execute_palette_command(state: &mut AppState, raw: &str) -> Option<Command> {
+    let action = match parse_command(raw) {
+        Ok(a) => a,
+        Err(err) => {
+            state.status_message = err.clone();
+            state.push_toast(err, ToastLevel::Error);
+            return None;
+        }
+    };
+
+    match action {
+        PaletteAction::Navigate(target) => update(state, Message::Navigate(target)),
+        PaletteAction::OpenNewTab(target) => {
+            let new_tab_id = state.tabs.open_new_tab(
+                state.viewport_width,
+                state.theme_version,
+                &state.theme,
+                true,
+            );
+            state.focus = FocusTarget::Document;
+            let trimmed = target.trim();
+            if trimmed.to_ascii_lowercase().starts_with("about:")
+                && let Ok(about_url) = Url::parse(trimmed)
+            {
+                return state.navigate_tab_to_url(
+                    new_tab_id,
+                    about_url,
+                    true,
+                    None,
+                    CachePolicy::Default,
+                );
+            }
+            match resolve_address_input_with_bangs(
+                trimmed,
+                &state.search_engine_template,
+                &state.bangs,
+            ) {
+                Ok(url) => {
+                    state.navigate_tab_to_url(new_tab_id, url, true, None, CachePolicy::Default)
+                }
+                Err(err) => {
+                    let msg = err.to_string();
+                    state.status_message = msg.clone();
+                    state.push_toast(msg, ToastLevel::Error);
+                    None
+                }
+            }
+        }
+        PaletteAction::CdpVerify { visible } => update(state, Message::AutoVerifyCdp { visible }),
+        PaletteAction::OpenVerify => update(state, Message::OpenVerifyModal),
+        PaletteAction::Export(ExportFormat::Markdown) => update(state, Message::ExportMarkdown),
+        PaletteAction::Export(ExportFormat::PlainText) => update(state, Message::ExportPlainText),
+        PaletteAction::Download => update(state, Message::DownloadTarget),
+        PaletteAction::SetTheme(preset) => update(state, Message::SetTheme(preset)),
+        PaletteAction::CycleTheme => update(state, Message::CycleTheme),
+        PaletteAction::ToggleReader => update(state, Message::ToggleReaderMode),
+        PaletteAction::ToggleSource => update(state, Message::ToggleViewSource),
+        PaletteAction::ToggleOutline => update(state, Message::ToggleOutline),
+        PaletteAction::YankCode => update(state, Message::YankNearestCodeBlock),
+        PaletteAction::EnterVisual => update(state, Message::EnterVisualSelect),
+        PaletteAction::ClearCache => update(state, Message::ClearCache),
+        PaletteAction::ClearCookies => update(state, Message::ClearCookies),
+        PaletteAction::OpenBookmarks => update(state, Message::OpenPicker(PickerKind::Bookmarks)),
+        PaletteAction::OpenHistory => update(state, Message::OpenPicker(PickerKind::History)),
+        PaletteAction::OpenHelp => update(state, Message::OpenHelp),
+        PaletteAction::Reload => update(state, Message::Reload),
+        PaletteAction::Back => update(state, Message::HistoryBack),
+        PaletteAction::Forward => update(state, Message::HistoryForward),
+        PaletteAction::NewTab => update(state, Message::NewTab),
+        PaletteAction::CloseTab => update(state, Message::CloseTab),
+        PaletteAction::GotoLine(row) => {
+            let max_y = state.max_scroll_y();
+            let clamped = row.min(max_y);
+            state.tabs.active_mut().scroll_y = clamped;
+            state.status_message = format!("Jumped to line {}", clamped + 1);
+            None
+        }
+        PaletteAction::Quit => update(state, Message::Quit),
+    }
+}
+
 pub fn view(frame: &mut Frame, state: &AppState) {
     let rows = Layout::default()
         .direction(Direction::Vertical)
@@ -3058,10 +3445,14 @@ pub fn view(frame: &mut Frame, state: &AppState) {
     };
 
     let editing_field = matches!(state.mode, Mode::FormInput { .. });
+    let visual_selection = match state.mode {
+        Mode::VisualSelect { anchor, cursor } => Some((anchor, cursor)),
+        _ => None,
+    };
     frame.render_widget(
         DocumentView::new(layout, tab.title())
             .focused(
-                (state.mode == Mode::Normal || editing_field)
+                (state.mode == Mode::Normal || editing_field || visual_selection.is_some())
                     && state.focus == FocusTarget::Document,
             )
             .reader_mode(tab.reader_mode)
@@ -3070,6 +3461,7 @@ pub fn view(frame: &mut Frame, state: &AppState) {
             .focused_field(tab.focused_field, editing_field)
             .hints(hints_slice, &state.link_hints.typed)
             .search(&tab.search_matches, tab.active_search_match)
+            .visual_selection(visual_selection)
             .theme(&state.theme),
         doc_area,
     );
@@ -3090,12 +3482,19 @@ pub fn view(frame: &mut Frame, state: &AppState) {
     } else {
         None
     };
+    let command_input = if state.mode == Mode::CommandInput {
+        let suggestion = complete_command(&state.command_palette.buffer);
+        Some((state.command_palette.buffer.as_str(), suggestion))
+    } else {
+        None
+    };
 
     frame.render_widget(
         StatusBar::new(state.mode.label(state.focus), &state.status_message)
             .mode_color(state.mode.color(state.focus))
             .link_preview(link_preview)
             .hint_input(hint_input)
+            .command_input(command_input)
             .search_input(search_input)
             .search_summary(
                 &tab.search_query,
@@ -3899,6 +4298,78 @@ mod tests {
         assert!(matches!(
             cmd2,
             Some(Command::SolveWithCdp { visible: true, .. })
+        ));
+    }
+
+    #[test]
+    fn command_palette_bangs_code_yank_and_visual_select_work_end_to_end() {
+        let mut state = AppState::new(100, 24);
+
+        let colon = map_key(&state, key(KeyCode::Char(':')));
+        update(&mut state, colon);
+        assert_eq!(state.mode, Mode::CommandInput);
+        for ch in "open !cf 1900A".chars() {
+            let m = map_key(&state, key(KeyCode::Char(ch)));
+            update(&mut state, m);
+        }
+        let submit = map_key(&state, key(KeyCode::Enter));
+        let cmd = update(&mut state, submit);
+        assert_eq!(state.mode, Mode::Normal);
+        assert!(matches!(
+            cmd,
+            Some(Command::Fetch { ref url, .. })
+            if url.as_str() == "https://codeforces.com/problemset/problem/1900/A"
+        ));
+
+        update(&mut state, Message::OpenCommandPalette);
+        let up = map_key(&state, key(KeyCode::Up));
+        update(&mut state, up);
+        assert_eq!(state.command_palette.buffer, "open !cf 1900A");
+        update(&mut state, Message::CommandClear);
+        for ch in "th".chars() {
+            update(&mut state, Message::CommandChar(ch));
+        }
+        update(&mut state, Message::CommandComplete);
+        assert_eq!(state.command_palette.buffer, "theme");
+        for ch in " dark".chars() {
+            update(&mut state, Message::CommandChar(ch));
+        }
+        update(&mut state, Message::CommandSubmit);
+        assert_eq!(state.theme_preset, ThemePreset::Dark);
+
+        let c_msg = map_key(&state, key(KeyCode::Char('c')));
+        let yank_cmd = update(&mut state, c_msg);
+        assert!(matches!(
+            yank_cmd,
+            Some(Command::CopyToClipboard { ref text }) if text.contains("browser-core")
+        ));
+
+        let g = map_key(&state, key(KeyCode::Char('g')));
+        update(&mut state, g);
+        let gv = map_key(&state, key(KeyCode::Char('v')));
+        update(&mut state, gv);
+        assert!(matches!(
+            state.mode,
+            Mode::VisualSelect {
+                anchor: 0,
+                cursor: 0
+            }
+        ));
+        let down = map_key(&state, key(KeyCode::Char('j')));
+        update(&mut state, down);
+        assert!(matches!(
+            state.mode,
+            Mode::VisualSelect {
+                anchor: 0,
+                cursor: 1
+            }
+        ));
+        let yank = map_key(&state, key(KeyCode::Char('y')));
+        let vis_cmd = update(&mut state, yank);
+        assert_eq!(state.mode, Mode::Normal);
+        assert!(matches!(
+            vis_cmd,
+            Some(Command::CopyToClipboard { ref text }) if text.contains("Lightweight TUI Browser")
         ));
     }
 }

@@ -69,7 +69,11 @@ fn help_sections() -> &'static [(&'static str, &'static [(&'static str, &'static
                 ),
                 (
                     "o / Ctrl+l",
-                    "Open interactive Address Bar (URL, file, or search)",
+                    "Address Bar (URLs, files, search, or !gh/!cf/!w/!arxiv bangs)",
+                ),
+                (
+                    ":",
+                    "Command Palette (:open, :cdp, :theme, :export, :yc, :<line>)",
                 ),
                 (
                     "H / L (Alt+Left / Right)",
@@ -140,9 +144,10 @@ fn help_sections() -> &'static [(&'static str, &'static [(&'static str, &'static
                     "Click tabs, [< >], outline, links; scroll wheel",
                 ),
                 (
-                    "y / Y / O (gx)",
-                    "Copy page URL / copy focused link / open externally",
+                    "y / Y / c (gy) / gv",
+                    "Copy URL / focused link / nearest code block / Visual line yank",
                 ),
+                ("O (gx)", "Open current page or focused link externally"),
                 (
                     "? / Esc / q (Ctrl+c)",
                     "Toggle help / clear focus / quit cleanly",

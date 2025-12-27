@@ -16,6 +16,7 @@ pub struct StatusBar<'a> {
     message: &'a str,
     link_preview: Option<&'a str>,
     hint_input: Option<(&'a str, bool)>,
+    command_input: Option<(&'a str, Option<&'a str>)>,
     search_input: Option<&'a str>,
     search_summary: Option<(&'a str, Option<usize>, usize)>,
     scroll_y: usize,
@@ -36,6 +37,7 @@ impl<'a> StatusBar<'a> {
             message,
             link_preview: None,
             hint_input: None,
+            command_input: None,
             search_input: None,
             search_summary: None,
             scroll_y: 0,
@@ -61,6 +63,11 @@ impl<'a> StatusBar<'a> {
 
     pub fn hint_input(mut self, hint: Option<(&'a str, bool)>) -> Self {
         self.hint_input = hint;
+        self
+    }
+
+    pub fn command_input(mut self, cmd: Option<(&'a str, Option<&'a str>)>) -> Self {
+        self.command_input = cmd;
         self
     }
 
@@ -145,7 +152,24 @@ impl Widget for StatusBar<'_> {
             ));
         }
 
-        if let Some(query) = self.search_input {
+        if let Some((cmd, suggestion)) = self.command_input {
+            spans.push(Span::styled(
+                format!(":{cmd}_"),
+                Style::default()
+                    .fg(theme.accent)
+                    .add_modifier(Modifier::BOLD),
+            ));
+            if let Some(hint) = suggestion {
+                spans.push(Span::styled(
+                    format!("  [Tab -> :{hint}]"),
+                    Style::default().fg(theme.muted),
+                ));
+            }
+            spans.push(Span::styled(
+                "  (Enter run | Up/Down history | Tab complete | Esc cancel)",
+                Style::default().fg(theme.muted),
+            ));
+        } else if let Some(query) = self.search_input {
             spans.push(Span::styled(
                 format!("/{query}_"),
                 Style::default()
@@ -217,7 +241,7 @@ impl Widget for StatusBar<'_> {
                 }
             }
             meta.push(format!("{} links", self.link_count));
-            meta.push("? help | V verify | S save | T theme | q quit".to_string());
+            meta.push(": cmd | ? help | c yank-code | V verify | q quit".to_string());
 
             spans.push(Span::styled(
                 format!("  [{}]", meta.join(" | ")),

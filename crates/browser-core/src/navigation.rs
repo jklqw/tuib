@@ -1,4 +1,5 @@
-use std::path::Path;
+use std::{collections::HashMap, path::Path};
+
 use url::Url;
 
 use crate::error::CoreError;
@@ -7,15 +8,50 @@ use crate::error::CoreError;
 /// is plain search text rather than a URL or local file path.
 pub const DEFAULT_SEARCH_ENGINE_TEMPLATE: &str = "https://lite.duckduckgo.com/lite/?q={query}";
 
-/// Resolves interactive address-bar input into a target [`Url`]:
-/// 1. Explicit valid URLs (`https://...`, `http://...`, `file://...`) pass through directly.
-/// 2. Existing local file paths resolve to `file://...`.
-/// 3. Bare domains (`example.com/docs`) and `localhost[:port]` default to `https://` (`http://` for localhost).
-/// 4. Everything else falls back to `search_template` with `{query}` percent-encoded.
+/// Built-in address-bar `!bang` descriptions for help overlays and documentation.
+pub fn builtin_bang_descriptions() -> &'static [(&'static str, &'static str)] {
+    &[
+        ("!gh <repo|query>", "Open GitHub owner/repo or search GitHub"),
+        (
+            "!cf <1900A|contest|query>",
+            "Jump to Codeforces problem, contest, or search",
+        ),
+        ("!w <query>", "Search Wikipedia"),
+        ("!crates <query>", "Search crates.io"),
+        ("!docs <query>", "Search docs.rs"),
+        ("!mdn <query>", "Search MDN Web Docs"),
+        ("!arxiv <id|query>", "Open arXiv paper ID or search arXiv"),
+        ("!ddg <query>", "Search DuckDuckGo Lite"),
+    ]
+}
+
+/// Resolves interactive address-bar input into a target [`Url`] using built-in bangs:
+/// 1. Leading `!bang` shortcuts (`!gh`, `!cf`, `!w`, `!crates`, `!docs`, `!mdn`, `!arxiv`, `!ddg`).
+/// 2. Explicit valid URLs (`https://...`, `http://...`, `file://...`).
+/// 3. Existing local file paths (`file://...`).
+/// 4. Bare domains (`example.com/docs`) and `localhost[:port]`.
+/// 5. Everything else falls back to `search_template` with `{query}` percent-encoded.
 pub fn resolve_address_input(raw: &str, search_template: &str) -> Result<Url, CoreError> {
+    resolve_address_input_with_bangs(raw, search_template, &HashMap::new())
+}
+
+/// Like [`resolve_address_input`], but checks user-configured `[bangs]` aliases from `config.toml`
+/// before built-in bangs.
+pub fn resolve_address_input_with_bangs(
+    raw: &str,
+    search_template: &str,
+    custom_bangs: &HashMap<String, String>,
+) -> Result<Url, CoreError> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err(CoreError::InvalidUrl("address input is empty".to_string()));
+    }
+
+    // 0. Leading `!bang` shortcut expansion.
+    if let Some(rest_after_bang) = trimmed.strip_prefix('!')
+        && let Some(url) = resolve_bang_input(rest_after_bang, custom_bangs)?
+    {
+        return Ok(url);
     }
 
     // 1. Explicit URL with a recognized scheme (avoid misclassifying "foo:bar" search text).
@@ -55,14 +91,177 @@ pub fn resolve_address_input(raw: &str, search_template: &str) -> Result<Url, Co
     }
 
     // 4. Plain text search query fallback.
-    let encoded = percent_encode_query(trimmed);
-    let search_url = if search_template.contains("{query}") {
-        search_template.replace("{query}", &encoded)
-    } else {
-        format!("{search_template}{encoded}")
+    expand_template_url(search_template, trimmed)
+}
+
+fn resolve_bang_input(
+    after_bang: &str,
+    custom_bangs: &HashMap<String, String>,
+) -> Result<Option<Url>, CoreError> {
+    let trimmed = after_bang.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+
+    let (raw_key, query) = match trimmed.find(char::is_whitespace) {
+        Some(idx) => (&trimmed[..idx], trimmed[idx..].trim()),
+        None => (trimmed, ""),
+    };
+    let key = raw_key.to_ascii_lowercase();
+    if key.is_empty() {
+        return Ok(None);
+    }
+
+    // User-defined custom bang overrides built-ins (case-insensitive match).
+    if let Some((_, template)) = custom_bangs
+        .iter()
+        .find(|(k, _)| k.trim().trim_start_matches('!').eq_ignore_ascii_case(&key))
+    {
+        return expand_template_url(template, query).map(Some);
+    }
+
+    let target = match key.as_str() {
+        "gh" | "github" => {
+            if query.is_empty() {
+                "https://github.com/".to_string()
+            } else if !query.contains(char::is_whitespace)
+                && let Some((owner, repo)) = query.split_once('/')
+                && !owner.is_empty()
+                && !repo.is_empty()
+                && !repo.contains('?')
+            {
+                format!("https://github.com/{owner}/{repo}")
+            } else {
+                format!(
+                    "https://github.com/search?q={}",
+                    percent_encode_query(query)
+                )
+            }
+        }
+        "cf" | "codeforces" => expand_codeforces_bang(query),
+        "w" | "wiki" | "wikipedia" => {
+            if query.is_empty() {
+                "https://en.wikipedia.org/".to_string()
+            } else {
+                format!(
+                    "https://en.wikipedia.org/w/index.php?search={}",
+                    percent_encode_query(query)
+                )
+            }
+        }
+        "crates" | "crate" => {
+            if query.is_empty() {
+                "https://crates.io/".to_string()
+            } else {
+                format!("https://crates.io/search?q={}", percent_encode_query(query))
+            }
+        }
+        "docs" | "docsrs" => {
+            if query.is_empty() {
+                "https://docs.rs/".to_string()
+            } else {
+                format!(
+                    "https://docs.rs/releases/search?query={}",
+                    percent_encode_query(query)
+                )
+            }
+        }
+        "mdn" => {
+            if query.is_empty() {
+                "https://developer.mozilla.org/".to_string()
+            } else {
+                format!(
+                    "https://developer.mozilla.org/en-US/search?q={}",
+                    percent_encode_query(query)
+                )
+            }
+        }
+        "arxiv" => {
+            if query.is_empty() {
+                "https://arxiv.org/".to_string()
+            } else if looks_like_arxiv_id(query) {
+                format!("https://arxiv.org/abs/{query}")
+            } else {
+                format!(
+                    "https://arxiv.org/search/?query={}&searchtype=all",
+                    percent_encode_query(query)
+                )
+            }
+        }
+        "ddg" => format!(
+            "https://lite.duckduckgo.com/lite/?q={}",
+            percent_encode_query(query)
+        ),
+        _ => return Ok(None),
     };
 
-    Url::parse(&search_url).map_err(|_| CoreError::InvalidUrl(trimmed.to_string()))
+    Url::parse(&target)
+        .map(Some)
+        .map_err(|_| CoreError::InvalidUrl(format!("!{trimmed}")))
+}
+
+fn expand_codeforces_bang(query: &str) -> String {
+    if query.is_empty() {
+        return "https://codeforces.com/problemset".to_string();
+    }
+    let compact = query.trim();
+    if !compact.contains(char::is_whitespace) {
+        if let Some((contest, idx)) = compact.split_once('/')
+            && !contest.is_empty()
+            && contest.chars().all(|c| c.is_ascii_digit())
+            && !idx.is_empty()
+            && idx.chars().all(|c| c.is_ascii_alphanumeric())
+        {
+            return format!(
+                "https://codeforces.com/problemset/problem/{contest}/{}",
+                idx.to_ascii_uppercase()
+            );
+        }
+        if compact.chars().all(|c| c.is_ascii_digit()) {
+            return format!("https://codeforces.com/contest/{compact}");
+        }
+        let digit_len = compact.bytes().take_while(|b| b.is_ascii_digit()).count();
+        if digit_len > 0 && digit_len < compact.len() {
+            let (contest, idx) = compact.split_at(digit_len);
+            if idx.len() <= 3
+                && idx.as_bytes()[0].is_ascii_alphabetic()
+                && idx.chars().all(|c| c.is_ascii_alphanumeric())
+            {
+                return format!(
+                    "https://codeforces.com/problemset/problem/{contest}/{}",
+                    idx.to_ascii_uppercase()
+                );
+            }
+        }
+    }
+    format!(
+        "https://codeforces.com/search?query={}",
+        percent_encode_query(compact)
+    )
+}
+
+fn looks_like_arxiv_id(input: &str) -> bool {
+    let trimmed = input.trim();
+    let Some((left, right)) = trimmed.split_once('.') else {
+        return false;
+    };
+    if left.len() != 4 || !left.chars().all(|c| c.is_ascii_digit()) {
+        return false;
+    }
+    let digits_part = right.split('v').next().unwrap_or("");
+    (4..=5).contains(&digits_part.len()) && digits_part.chars().all(|c| c.is_ascii_digit())
+}
+
+fn expand_template_url(template: &str, query: &str) -> Result<Url, CoreError> {
+    let encoded = percent_encode_query(query);
+    let expanded = if template.contains("{query}") {
+        template.replace("{query}", &encoded)
+    } else if query.is_empty() {
+        template.to_string()
+    } else {
+        format!("{template}{encoded}")
+    };
+    Url::parse(&expanded).map_err(|_| CoreError::InvalidUrl(query.to_string()))
 }
 
 fn looks_like_bare_domain(input: &str) -> bool {
@@ -272,6 +471,66 @@ mod tests {
     }
 
     #[test]
+    fn expands_builtin_and_custom_address_bar_bangs() {
+        let tpl = DEFAULT_SEARCH_ENGINE_TEMPLATE;
+
+        assert_eq!(
+            resolve_address_input("!gh ratatui-org/ratatui", tpl)
+                .unwrap()
+                .as_str(),
+            "https://github.com/ratatui-org/ratatui"
+        );
+        assert_eq!(
+            resolve_address_input("!gh rust tui browser", tpl)
+                .unwrap()
+                .as_str(),
+            "https://github.com/search?q=rust+tui+browser"
+        );
+        assert_eq!(
+            resolve_address_input("!cf 1900a", tpl).unwrap().as_str(),
+            "https://codeforces.com/problemset/problem/1900/A"
+        );
+        assert_eq!(
+            resolve_address_input("!cf 1900/c1", tpl).unwrap().as_str(),
+            "https://codeforces.com/problemset/problem/1900/C1"
+        );
+        assert_eq!(
+            resolve_address_input("!cf 1900", tpl).unwrap().as_str(),
+            "https://codeforces.com/contest/1900"
+        );
+        assert_eq!(
+            resolve_address_input("!w fourier transform", tpl)
+                .unwrap()
+                .as_str(),
+            "https://en.wikipedia.org/w/index.php?search=fourier+transform"
+        );
+        assert_eq!(
+            resolve_address_input("!arxiv 2401.12345", tpl)
+                .unwrap()
+                .as_str(),
+            "https://arxiv.org/abs/2401.12345"
+        );
+        assert_eq!(
+            resolve_address_input("!crates tokio", tpl)
+                .unwrap()
+                .as_str(),
+            "https://crates.io/search?q=tokio"
+        );
+
+        let mut custom = HashMap::new();
+        custom.insert(
+            "so".to_string(),
+            "https://stackoverflow.com/search?q={query}".to_string(),
+        );
+        assert_eq!(
+            resolve_address_input_with_bangs("!so rust borrow checker", tpl, &custom)
+                .unwrap()
+                .as_str(),
+            "https://stackoverflow.com/search?q=rust+borrow+checker"
+        );
+    }
+
+    #[test]
     fn detects_same_document_fragment_navigation() {
         let a = Url::parse("https://example.com/docs?v=2#intro").unwrap();
         let b = Url::parse("https://example.com/docs?v=2#details").unwrap();
@@ -312,7 +571,6 @@ mod tests {
         assert_eq!(fwd.scroll_y, 15);
         assert_eq!(fwd.focused_link, Some(1));
 
-        // Go back and branch to a new URL: forward entry B should be truncated.
         let _ = h.go_back();
         h.push(u3.clone(), "C");
         assert!(!h.can_go_forward());

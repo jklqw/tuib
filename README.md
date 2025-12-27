@@ -1,4 +1,4 @@
-# tui-browser (v1.3.0)
+# tui-browser (v1.4.0)
 
 A lightweight, fast, keyboard-first (with optional mouse support) terminal web browser in Rust inspired by Basalt's clean three-crate architecture.
 
@@ -9,6 +9,12 @@ A lightweight, fast, keyboard-first (with optional mouse support) terminal web b
 | `crates/browser-core` | Pure domain logic with **zero UI/terminal dependencies**: pure-Rust TLS HTTP/file fetcher + streaming downloads (`reqwest`), session `CookieStore`, bounded LRU `HttpCache` (`Cache-Control` / `ETag` / `304`), HTML5-to-IR parser (`scraper`), native RSS 2.0 & Atom feed parser (`feed.rs`), forms (`GET`/`POST`), reversible heuristic Reader Mode & View Source, Markdown/Plain-Text exporter (`export.rs`), open-tabs `SessionSnapshot` (`session.rs`), persistent JSONL bookmarks & history (`0600` perms), fuzzy search, and ANSI/DCS/BiDi sanitizer. |
 | `crates/browser-widgets` | Reusable `ratatui` widgets with unified role-based `Theme` styling and mouse hit-testing: `unicode-width` `DocumentLayout` & `LayoutCache`, `DocumentView`, `TabBar`, collapsible `OutlinePane`, `AddressBar`, `StatusBar`, `PickerModal`, `HelpModal`, `Toast`, and Vimium link hints. |
 | `crates/browser-tui` | Binary shell: async Elm-style (TEA) event loop, panic-safe terminal & mouse lifecycle guard, `TabManager` with session restore, layered TOML config + CLI overrides, custom keybinding validation, built-in `about:*` pages, and shell-free OS handoff. |
+
+## What's New in `v1.4.0`
+
+- **Vim-Style Command Palette (`:`):** Press `:` to run `:open`, `:tabopen`, `:cdp`, `:cdp-visible`, `:theme dark|light|default`, `:export md|txt`, `:yc`, `:visual`, `:clear-cache`, `:<line>`, and more—complete with Tab completion and `Up`/`Down` history.
+- **Address Bar Bangs & Aliases (`[bangs]`):** Type `!gh ratatui-org/ratatui`, `!cf 1900A`, `!cf 1900`, `!w fourier`, `!crates tokio`, `!docs serde`, `!mdn fetch`, or `!arxiv 2401.12345` directly in the address bar or `:open`, or add custom `[bangs]` in `config.toml`.
+- **Code/Math Block Yank & Visual Line Selection (`c` / `gy` / `gv`):** Press `c` (or `gy`) to copy the nearest visible code block or math equation straight to your clipboard, or `gv` to select any line range visually (`j`/`k` move, `y`/`Enter` yank).
 
 ## What's New in `v1.3.0`
 

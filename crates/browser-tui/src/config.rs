@@ -31,6 +31,9 @@ pub enum BindableAction {
     DownloadTarget,
     ToggleViewSource,
     OpenVerify,
+    OpenCommandPalette,
+    YankCodeBlock,
+    VisualSelect,
 }
 
 impl BindableAction {
@@ -53,6 +56,9 @@ impl BindableAction {
             BindableAction::DownloadTarget => "Download focused link or page",
             BindableAction::ToggleViewSource => "Toggle HTML/XML View Source",
             BindableAction::OpenVerify => "Open Cloudflare / WAF verification modal",
+            BindableAction::OpenCommandPalette => "Open Vim-style command palette",
+            BindableAction::YankCodeBlock => "Yank nearest code or math block",
+            BindableAction::VisualSelect => "Enter Visual line-selection yank mode",
         }
     }
 }
@@ -93,6 +99,9 @@ pub struct KeybindingsConfig {
     pub download: Option<String>,
     pub view_source: Option<String>,
     pub verify: Option<String>,
+    pub command_palette: Option<String>,
+    pub yank_code: Option<String>,
+    pub visual_select: Option<String>,
 }
 
 /// Top-level TOML configuration loaded from `$XDG_CONFIG_HOME/tui-browser/config.toml`
@@ -125,6 +134,8 @@ pub struct AppConfig {
     pub cdp_timeout_secs: u64,
     /// Optional FlareSolverr-compatible POST /v1 solver URL (e.g. `"http://127.0.0.1:8191/v1"`).
     pub challenge_solver_url: Option<String>,
+    /// Custom address-bar `!bang` aliases (e.g. `so = "https://stackoverflow.com/search?q={query}"`).
+    pub bangs: HashMap<String, String>,
     pub theme: ThemeConfig,
     pub keybindings: KeybindingsConfig,
 }
@@ -150,6 +161,7 @@ impl Default for AppConfig {
             cdp_visible: false,
             cdp_timeout_secs: DEFAULT_CDP_TIMEOUT_SECS,
             challenge_solver_url: None,
+            bangs: HashMap::new(),
             theme: ThemeConfig {
                 preset: Some("default".to_string()),
                 ..Default::default()
@@ -383,6 +395,21 @@ impl AppConfig {
                 "verify",
                 self.keybindings.verify.as_deref(),
                 BindableAction::OpenVerify,
+            ),
+            (
+                "command_palette",
+                self.keybindings.command_palette.as_deref(),
+                BindableAction::OpenCommandPalette,
+            ),
+            (
+                "yank_code",
+                self.keybindings.yank_code.as_deref(),
+                BindableAction::YankCodeBlock,
+            ),
+            (
+                "visual_select",
+                self.keybindings.visual_select.as_deref(),
+                BindableAction::VisualSelect,
             ),
         ];
 

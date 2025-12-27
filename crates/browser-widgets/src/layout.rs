@@ -98,6 +98,15 @@ pub struct FormControlRow {
     pub row: usize,
 }
 
+/// Maps a yankable code or display-math block to its virtual row span.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct YankBlockRow {
+    pub start_row: usize,
+    pub end_row: usize,
+    pub block_index: usize,
+    pub label: String,
+}
+
 /// Width-specific layout computed lazily from a [`Document`] IR.
 #[derive(Debug, Clone)]
 pub struct DocumentLayout {
@@ -107,6 +116,7 @@ pub struct DocumentLayout {
     pub headings: Vec<HeadingRow>,
     pub anchors: Vec<AnchorRow>,
     pub form_controls: Vec<FormControlRow>,
+    pub yank_blocks: Vec<YankBlockRow>,
     pub max_scrollable_width: usize,
 }
 
@@ -119,10 +129,38 @@ impl DocumentLayout {
         let effective_width = (width as usize).max(1);
         let mut builder = LayoutBuilder::new(effective_width, theme);
         let mut block_rows = Vec::with_capacity(document.blocks.len());
+        let mut yank_blocks = Vec::new();
 
-        for block in &document.blocks {
-            block_rows.push(builder.lines.len());
+        for (block_index, block) in document.blocks.iter().enumerate() {
+            let start_row = builder.lines.len();
+            block_rows.push(start_row);
             builder.layout_block(block, &document.form_fields);
+            let end_row = builder.lines.len().saturating_sub(1);
+
+            match block {
+                DocBlock::CodeBlock { lang, .. } if builder.lines.len() > start_row => {
+                    let label = lang
+                        .as_deref()
+                        .filter(|s| !s.is_empty())
+                        .map(|l| format!("{l} code block"))
+                        .unwrap_or_else(|| "code block".to_string());
+                    yank_blocks.push(YankBlockRow {
+                        start_row,
+                        end_row,
+                        block_index,
+                        label,
+                    });
+                }
+                DocBlock::MathBlock { .. } if builder.lines.len() > start_row => {
+                    yank_blocks.push(YankBlockRow {
+                        start_row,
+                        end_row,
+                        block_index,
+                        label: "math block".to_string(),
+                    });
+                }
+                _ => {}
+            }
         }
 
         // Remove trailing blank spacer row so scrolling to bottom ends flush with content.
@@ -180,6 +218,7 @@ impl DocumentLayout {
             headings,
             anchors,
             form_controls: builder.form_controls,
+            yank_blocks,
             max_scrollable_width,
         }
     }
@@ -236,6 +275,41 @@ impl DocumentLayout {
     }
 
     /// Plain-text representation of all laid-out lines (used by `--dump-layout` and tests).
+    /// Finds the first code/math block overlapping the visible viewport, or the closest one
+    /// to `scroll_y` when none are currently visible.
+    pub fn nearest_yank_block(
+        &self,
+        scroll_y: usize,
+        viewport_height: u16,
+    ) -> Option<&YankBlockRow> {
+        let vis_end = scroll_y.saturating_add(viewport_height.max(1) as usize);
+        if let Some(visible) = self
+            .yank_blocks
+            .iter()
+            .find(|b| b.end_row >= scroll_y && b.start_row < vis_end)
+        {
+            return Some(visible);
+        }
+        self.yank_blocks
+            .iter()
+            .min_by_key(|b| b.start_row.abs_diff(scroll_y))
+    }
+
+    /// Extracts plain text from an inclusive virtual row range `[start_row..=end_row]`.
+    pub fn extract_plain_lines(&self, start_row: usize, end_row: usize) -> String {
+        if self.lines.is_empty() {
+            return String::new();
+        }
+        let lo = start_row.min(end_row).min(self.lines.len() - 1);
+        let hi = start_row.max(end_row).min(self.lines.len() - 1);
+        self.lines[lo..=hi]
+            .iter()
+            .map(VirtualLine::plain_text)
+            .collect::<Vec<_>>()
+            .join("
+")
+    }
+
     pub fn dump_text(&self) -> String {
         let mut out = String::new();
         for (idx, line) in self.lines.iter().enumerate() {

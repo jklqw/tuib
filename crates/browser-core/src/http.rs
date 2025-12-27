@@ -31,7 +31,7 @@ use crate::{
     html::parse_html,
 };
 
-pub const DEFAULT_USER_AGENT: &str = "tui-browser/1.3 (minimal terminal browser)";
+pub const DEFAULT_USER_AGENT: &str = "tui-browser/1.4 (minimal terminal browser)";
 pub const DEFAULT_MAX_RESPONSE_BYTES: usize = 5 * 1024 * 1024; // 5 MiB
 pub const DEFAULT_MAX_DOWNLOAD_BYTES: usize = 50 * 1024 * 1024; // 50 MiB
 

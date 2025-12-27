@@ -30,6 +30,7 @@ pub struct DocumentView<'a> {
     hint_typed: &'a str,
     search_matches: &'a [SearchMatch],
     active_search_match: Option<usize>,
+    visual_selection: Option<(usize, usize)>,
     theme: Option<&'a Theme>,
 }
 
@@ -49,6 +50,7 @@ impl<'a> DocumentView<'a> {
             hint_typed: "",
             search_matches: &[],
             active_search_match: None,
+            visual_selection: None,
             theme: None,
         }
     }
@@ -89,6 +91,11 @@ impl<'a> DocumentView<'a> {
     pub fn search(mut self, matches: &'a [SearchMatch], active_match: Option<usize>) -> Self {
         self.search_matches = matches;
         self.active_search_match = active_match;
+        self
+    }
+
+    pub fn visual_selection(mut self, selection: Option<(usize, usize)>) -> Self {
+        self.visual_selection = selection;
         self
     }
 
@@ -169,6 +176,38 @@ impl Widget for DocumentView<'_> {
                             cell.set_style(cell.style().add_modifier(Modifier::BOLD));
                         }
                     }
+                }
+            }
+        }
+
+        if let Some((anchor, cursor)) = self.visual_selection {
+            let lo = anchor.min(cursor);
+            let hi = anchor.max(cursor);
+            for offset in 0..visible_rows {
+                let abs_row = start + offset;
+                if abs_row < lo || abs_row > hi {
+                    continue;
+                }
+                let y = inner.y + offset as u16;
+                let row_style = if abs_row == cursor {
+                    Style::default()
+                        .fg(theme.accent_fg)
+                        .bg(theme.accent)
+                        .add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default().fg(theme.hint_fg).bg(theme.search_bg)
+                };
+                for x in inner.x..(inner.x + inner.width) {
+                    if let Some(cell) = buf.cell_mut((x, y)) {
+                        cell.set_style(row_style);
+                    }
+                }
+                if let Some(cell) = buf.cell_mut((inner.x, y)) {
+                    cell.set_symbol("▌").set_style(
+                        Style::default()
+                            .fg(theme.accent)
+                            .add_modifier(Modifier::BOLD),
+                    );
                 }
             }
         }
