@@ -678,9 +678,9 @@ mod tests {
             ]
         }"#;
         let doc = parse_codeforces_contests_json(&contests_url, contests_json).unwrap();
-        let sum = doc.debug_summary();
-        assert!(sum.contains("Codeforces Round 999"));
-        assert!(sum.contains("2h 00m"));
+        let plain = crate::export::to_plain_text(&doc);
+        assert!(plain.contains("Codeforces Round 999"));
+        assert!(plain.contains("2h 00m"));
         assert!(
             doc.links
                 .iter()
@@ -719,11 +719,11 @@ mod tests {
             <blockquote class="abstract">Abstract: We prove an $O(n \log n)$ bound with $\alpha \le 1$.</blockquote>
         </body></html>"#;
         let doc = try_parse_site_specific_html(html, &url).unwrap();
-        let sum = doc.debug_summary();
-        assert!(sum.contains("Fast Algorithms for Sparse Graphs"));
-        assert!(sum.contains("Ada Lovelace, Alan Turing"));
-        assert!(sum.contains("O(n log n)"));
-        assert!(sum.contains("α ≤ 1"));
+        let plain = crate::export::to_plain_text(&doc);
+        assert!(plain.contains("Fast Algorithms for Sparse Graphs"));
+        assert!(plain.contains("Ada Lovelace, Alan Turing"));
+        assert!(plain.contains("O(n log n)"));
+        assert!(plain.contains("α ≤ 1"));
         assert!(
             doc.links
                 .iter()

@@ -2,6 +2,11 @@
 
 All notable milestones of `tui-browser`, organized by incremental development phase.
 
+## [2.0.6] — Fix 4 `browser-core` Unit Tests (`http`, `feed`, `sites`)
+- Fixed `sniff_html_meta_charset` in `crates/browser-core/src/http.rs` to scan the first 2 KiB lossily so non-UTF-8 bytes (e.g. Windows-1252 `\xe9`) no longer abort `<meta charset=...>` detection.
+- Fixed `strip_html_tags` in `crates/browser-core/src/feed.rs` so inline tags (`<b>`, `</b>`, `<em>`, etc.) do not insert spurious spaces before punctuation.
+- Updated `sites.rs` unit tests to inspect rendered table cells via `crate::export::to_plain_text(&doc)` (since `debug_summary()` summarizes table dimensions rather than cell text).
+
 ## [2.0.5] — Resolve Final `browser-tui` Clippy Lints (`question_mark` & `unnecessary_unwrap`)
 - Rewrote 6 `let Some(...) = ... else { return None; };` bindings in `crates/browser-tui/src/app.rs` with `?` (`clippy::question_mark`).
 - Replaced `is_some()` + `.expect("checked")` in `Tab::active_document_mut` (`crates/browser-tui/src/tabs.rs`) with a disjoint-field `match` (`clippy::unnecessary_unwrap`).

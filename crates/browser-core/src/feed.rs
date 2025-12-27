@@ -424,15 +424,48 @@ fn decode_xml_entities(input: &str) -> String {
 fn strip_html_tags(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     let mut in_tag = false;
+    let mut tag_buf = String::new();
     for ch in input.chars() {
         match ch {
             '<' => {
                 in_tag = true;
-                out.push(' ');
+                tag_buf.clear();
             }
-            '>' => in_tag = false,
-            _ if !in_tag => out.push(ch),
-            _ => {}
+            '>' if in_tag => {
+                in_tag = false;
+                let tag_name = tag_buf
+                    .trim_start_matches('/')
+                    .split(|c: char| c.is_ascii_whitespace() || c == '/')
+                    .next()
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                if matches!(
+                    tag_name.as_str(),
+                    "p" | "br"
+                        | "div"
+                        | "li"
+                        | "ul"
+                        | "ol"
+                        | "tr"
+                        | "td"
+                        | "th"
+                        | "h1"
+                        | "h2"
+                        | "h3"
+                        | "h4"
+                        | "h5"
+                        | "h6"
+                        | "blockquote"
+                        | "pre"
+                        | "hr"
+                        | "section"
+                        | "article"
+                ) {
+                    out.push(' ');
+                }
+            }
+            _ if in_tag => tag_buf.push(ch),
+            _ => out.push(ch),
         }
     }
     let collapsed = out.split_whitespace().collect::<Vec<_>>().join(" ");

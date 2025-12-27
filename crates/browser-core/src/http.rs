@@ -229,13 +229,12 @@ pub struct FetchResponse {
 
 impl FetchResponse {
     pub fn decode_text(&self) -> String {
-        let label = self.charset.as_deref().or_else(|| {
-            if self.content_type == ContentType::Html {
-                sniff_html_meta_charset(&self.bytes)
-            } else {
-                None
-            }
-        });
+        let sniffed = if self.charset.is_none() && self.content_type == ContentType::Html {
+            sniff_html_meta_charset(&self.bytes)
+        } else {
+            None
+        };
+        let label = self.charset.as_deref().or(sniffed.as_deref());
 
         if let Some(label) = label
             && let Some(encoding) = Encoding::for_label(label.as_bytes())
@@ -296,9 +295,9 @@ pub struct LoadResult {
     pub challenge: Option<ChallengeInfo>,
 }
 
-fn sniff_html_meta_charset(bytes: &[u8]) -> Option<&str> {
+fn sniff_html_meta_charset(bytes: &[u8]) -> Option<String> {
     let head_len = bytes.len().min(2048);
-    let head = std::str::from_utf8(&bytes[..head_len]).ok()?;
+    let head = String::from_utf8_lossy(&bytes[..head_len]);
     let lower = head.to_ascii_lowercase();
 
     let idx = lower.find("charset=")?;
@@ -320,7 +319,11 @@ fn sniff_html_meta_charset(bytes: &[u8]) -> Option<&str> {
     };
 
     let label = rest[..end].trim();
-    if label.is_empty() { None } else { Some(label) }
+    if label.is_empty() {
+        None
+    } else {
+        Some(label.to_string())
+    }
 }
 
 fn extract_cache_headers(headers: &reqwest::header::HeaderMap) -> CacheResponseHeaders {
