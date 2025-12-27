@@ -1,3 +1,5 @@
+pub mod cache;
+pub mod cookies;
 pub mod document;
 pub mod error;
 pub mod forms;
@@ -7,6 +9,11 @@ pub mod navigation;
 pub mod reader;
 pub mod sanitize;
 
+pub use cache::{
+    CacheConfig, CacheControl, CacheLookup, CachePolicy, CacheResponseHeaders, CacheStats,
+    DEFAULT_CACHE_MAX_BYTES, DEFAULT_CACHE_MAX_ENTRIES, HttpCache,
+};
+pub use cookies::{CookieJar, SharedCookieJar, StoredCookie};
 pub use document::{
     Anchor, Block, Document, Heading, InlineSpan, Link, SpanStyle, normalize_target,
 };
@@ -16,7 +23,7 @@ pub use forms::{
     encode_form_pairs, select_radio, toggle_checkbox,
 };
 pub use html::{ParseOptions, parse_html, parse_html_with_options};
-pub use http::{ContentType, FetchResponse, HttpClient, HttpConfig};
+pub use http::{ContentType, FetchResponse, HttpClient, HttpConfig, LoadResult};
 pub use navigation::{
     DEFAULT_SEARCH_ENGINE_TEMPLATE, History, HistoryEntry, is_same_document_url,
     resolve_address_input,

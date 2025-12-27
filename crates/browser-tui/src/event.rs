@@ -12,6 +12,8 @@ pub enum AppEvent {
         tab_id: u64,
         request_id: u64,
         document: Box<Document>,
+        from_cache: bool,
+        revalidated: bool,
     },
     LoadFailed {
         tab_id: u64,

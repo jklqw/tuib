@@ -1,6 +1,6 @@
 use browser_core::{
-    DEFAULT_SEARCH_ENGINE_TEMPLATE, Document, FormControlKind, FormSubmission, build_submission,
-    is_same_document_url, resolve_address_input, select_radio, toggle_checkbox,
+    CachePolicy, DEFAULT_SEARCH_ENGINE_TEMPLATE, Document, FormControlKind, FormSubmission,
+    build_submission, is_same_document_url, resolve_address_input, select_radio, toggle_checkbox,
 };
 use browser_widgets::{
     AddressBar, DocumentView, HintMatch, LinkHint, OutlinePane, StatusBar, TabBar,
@@ -167,6 +167,7 @@ pub enum Command {
         tab_id: u64,
         request_id: u64,
         url: Url,
+        cache_policy: CachePolicy,
     },
     SubmitForm {
         tab_id: u64,
@@ -183,6 +184,8 @@ pub enum Command {
     OpenExternal {
         url: String,
     },
+    ClearCache,
+    ClearCookies,
 }
 
 #[derive(Debug)]
@@ -258,11 +261,15 @@ pub enum Message {
     CopyFocusedLinkUrl,
     OpenExternalTarget,
     Reload,
+    ClearCache,
+    ClearCookies,
     Navigate(String),
     PageLoaded {
         tab_id: u64,
         request_id: u64,
         document: Box<Document>,
+        from_cache: bool,
+        revalidated: bool,
     },
     LoadFailed {
         tab_id: u64,
@@ -382,6 +389,7 @@ impl AppState {
         target: Url,
         record_history: bool,
         restore: Option<PendingRestore>,
+        cache_policy: CachePolicy,
     ) -> Option<Command> {
         self.mode = Mode::Normal;
         self.link_hints.hints.clear();
@@ -483,6 +491,7 @@ impl AppState {
             tab_id,
             request_id,
             url: target,
+            cache_policy,
         })
     }
 
@@ -527,10 +536,10 @@ impl AppState {
         if open_in_new_tab {
             let new_tab_id = self.tabs.open_new_tab(self.viewport_width, true);
             self.focus = FocusTarget::Document;
-            self.navigate_tab_to_url(new_tab_id, href, true, None)
+            self.navigate_tab_to_url(new_tab_id, href, true, None, CachePolicy::Default)
         } else {
             let tab_id = self.tabs.active().id;
-            self.navigate_tab_to_url(tab_id, href, true, None)
+            self.navigate_tab_to_url(tab_id, href, true, None, CachePolicy::Default)
         }
     }
 
@@ -602,7 +611,7 @@ impl AppState {
         };
 
         if matches!(submission.method, browser_core::FormMethod::Get) {
-            return self.navigate_tab_to_url(tab_id, submission.url, true, None);
+            return self.navigate_tab_to_url(tab_id, submission.url, true, None, CachePolicy::Default);
         }
 
         // POST submission
@@ -883,6 +892,8 @@ fn map_document_key(state: &AppState, key: KeyEvent) -> Message {
             KeyCode::Char('f') => Message::OpenFocusedLinkInNewTab,
             KeyCode::Char('o') => Message::FocusOutline,
             KeyCode::Char('x') => Message::OpenExternalTarget,
+            KeyCode::Char('c') => Message::ClearCache,
+            KeyCode::Char('C') => Message::ClearCookies,
             _ => Message::Noop,
         };
     }
@@ -1188,7 +1199,7 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
                     focused_link: None,
                     fragment: None,
                 };
-                state.navigate_tab_to_url(new_id, url, true, Some(restore))
+                state.navigate_tab_to_url(new_id, url, true, Some(restore), CachePolicy::PreferCache)
             } else {
                 state.status_message = format!("Reopened '{}'", closed.title);
                 None
@@ -1557,7 +1568,7 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
                 focused_link: entry.focused_link,
                 fragment: None,
             };
-            state.navigate_tab_to_url(tab_id, entry.url, false, Some(restore))
+            state.navigate_tab_to_url(tab_id, entry.url, false, Some(restore), CachePolicy::PreferCache)
         }
         Message::HistoryForward => {
             let tab_id = state.tabs.active().id;
@@ -1573,7 +1584,7 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
                 focused_link: entry.focused_link,
                 fragment: None,
             };
-            state.navigate_tab_to_url(tab_id, entry.url, false, Some(restore))
+            state.navigate_tab_to_url(tab_id, entry.url, false, Some(restore), CachePolicy::PreferCache)
         }
         Message::CopyCurrentUrl => Some(Command::CopyToClipboard {
             text: state.tabs.active().address.clone(),
@@ -1629,18 +1640,21 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
                 tab_id,
                 request_id,
                 url,
+                cache_policy: CachePolicy::Reload,
             })
         }
+        Message::ClearCache => Some(Command::ClearCache),
+        Message::ClearCookies => Some(Command::ClearCookies),
         Message::Navigate(raw) => {
             let tab_id = state.tabs.active().id;
             let trimmed = raw.trim();
             if trimmed.to_ascii_lowercase().starts_with("about:start")
                 && let Ok(start) = Url::parse(trimmed)
             {
-                return state.navigate_tab_to_url(tab_id, start, true, None);
+                return state.navigate_tab_to_url(tab_id, start, true, None, CachePolicy::Default);
             }
             match resolve_address_input(&raw, &state.search_engine_template) {
-                Ok(url) => state.navigate_tab_to_url(tab_id, url, true, None),
+                Ok(url) => state.navigate_tab_to_url(tab_id, url, true, None, CachePolicy::Default),
                 Err(err) => {
                     let vw = state.viewport_width;
                     let tab = state.tabs.active_mut();
@@ -1656,6 +1670,8 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
             tab_id,
             request_id,
             document,
+            from_cache,
+            revalidated,
         } => {
             let vw = state.viewport_width;
             let vh = state.viewport_height;
@@ -1680,7 +1696,15 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
             let blocks = tab.active_document().blocks.len();
             let headings = tab.active_document().headings.len();
             let rows = tab.current_layout().line_count();
-            let mut status = format!("Loaded ({blocks} blocks, {rows} lines, {headings} headings)");
+            let cache_tag = if revalidated {
+                " [304]"
+            } else if from_cache {
+                " [cached]"
+            } else {
+                ""
+            };
+            let mut status =
+                format!("Loaded{cache_tag} ({blocks} blocks, {rows} lines, {headings} headings)");
 
             if let Some(restore) = tab.pending_restore.take() {
                 if let Some(ref frag) = restore.fragment {
@@ -1991,6 +2015,8 @@ mod tests {
                 tab_id,
                 request_id,
                 document: Box::new(doc),
+                from_cache: false,
+                revalidated: false,
             },
         );
 
@@ -2061,6 +2087,8 @@ mod tests {
                 tab_id,
                 request_id,
                 document: Box::new(doc),
+                from_cache: false,
+                revalidated: false,
             },
         );
 
@@ -2117,5 +2145,70 @@ mod tests {
             Command::Fetch { url, .. }
             if url.as_str() == "https://lite.duckduckgo.com/lite/?q=rust+q"
         ));
+    }
+
+    #[test]
+    fn history_uses_prefer_cache_reload_revalidates_and_gc_clears_cache_and_cookies() {
+        let mut state = AppState::new(80, 24);
+        let cmd1 = update(&mut state, Message::Navigate("https://a.example/".into())).unwrap();
+        assert!(matches!(
+            cmd1,
+            Command::Fetch {
+                cache_policy: CachePolicy::Default,
+                ..
+            }
+        ));
+        let Command::Fetch {
+            tab_id, request_id, ..
+        } = cmd1
+        else {
+            panic!("expected fetch");
+        };
+        let mut doc_a = Document::welcome();
+        doc_a.url = Some(Url::parse("https://a.example/").unwrap());
+        doc_a.title = "Page A".to_string();
+        update(
+            &mut state,
+            Message::PageLoaded {
+                tab_id,
+                request_id,
+                document: Box::new(doc_a),
+                from_cache: true,
+                revalidated: false,
+            },
+        );
+        assert!(state.status_message.contains("[cached]"));
+
+        // Reload uses CachePolicy::Reload
+        let reload_cmd = update(&mut state, Message::Reload).unwrap();
+        assert!(matches!(
+            reload_cmd,
+            Command::Fetch {
+                cache_policy: CachePolicy::Reload,
+                ..
+            }
+        ));
+
+        // Navigate to Page B then go Back -> must use CachePolicy::PreferCache
+        let _ = update(&mut state, Message::Navigate("https://b.example/".into()));
+        let back_cmd = update(&mut state, Message::HistoryBack).unwrap();
+        assert!(matches!(
+            back_cmd,
+            Command::Fetch {
+                cache_policy: CachePolicy::PreferCache,
+                ..
+            }
+        ));
+
+        // `gc` and `gC` emit ClearCache and ClearCookies
+        let g = map_key(&state, key(KeyCode::Char('g')));
+        update(&mut state, g);
+        let gc = map_key(&state, key(KeyCode::Char('c')));
+        assert_eq!(update(&mut state, gc), Some(Command::ClearCache));
+
+        let g2 = map_key(&state, key(KeyCode::Char('g')));
+        update(&mut state, g2);
+        let gcap = map_key(&state, key(KeyCode::Char('C')));
+        assert_eq!(update(&mut state, gcap), Some(Command::ClearCookies));
     }
 }

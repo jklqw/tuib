@@ -1,10 +1,26 @@
-use std::{fs::File, io::Read, time::Duration};
+use std::{
+    fs::File,
+    io::Read,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use encoding_rs::Encoding;
 use reqwest::redirect::Policy;
 use url::Url;
 
-use crate::{document::Document, error::CoreError, forms::{FormMethod, FormSubmission}, html::parse_html};
+use crate::{
+    cache::{
+        CacheConfig, CacheControl, CacheLookup, CachePolicy, CacheResponseHeaders, CacheStats,
+        HttpCache,
+    },
+    cookies::{CookieJar, SharedCookieJar},
+    document::Document,
+    error::CoreError,
+    forms::{FormMethod, FormSubmission},
+    html::parse_html,
+};
 
 pub const DEFAULT_USER_AGENT: &str = "tui-browser/0.1 (minimal terminal browser)";
 pub const DEFAULT_MAX_RESPONSE_BYTES: usize = 5 * 1024 * 1024; // 5 MiB
@@ -16,6 +32,9 @@ pub struct HttpConfig {
     pub request_timeout: Duration,
     pub max_redirects: usize,
     pub max_response_bytes: usize,
+    pub cache: CacheConfig,
+    /// Opt-in cookie persistence path. `None` keeps cookies strictly ephemeral in memory.
+    pub cookie_file: Option<PathBuf>,
 }
 
 impl Default for HttpConfig {
@@ -26,6 +45,8 @@ impl Default for HttpConfig {
             request_timeout: Duration::from_secs(20),
             max_redirects: 10,
             max_response_bytes: DEFAULT_MAX_RESPONSE_BYTES,
+            cache: CacheConfig::default(),
+            cookie_file: None,
         }
     }
 }
@@ -137,19 +158,14 @@ pub struct FetchResponse {
 }
 
 impl FetchResponse {
-    /// Decodes the raw response bytes into UTF-8 text using HTTP charset headers,
-    /// HTML `<meta charset>` sniffing, or UTF-8 fallback.
     pub fn decode_text(&self) -> String {
-        let label = self
-            .charset
-            .as_deref()
-            .or_else(|| {
-                if self.content_type == ContentType::Html {
-                    sniff_html_meta_charset(&self.bytes)
-                } else {
-                    None
-                }
-            });
+        let label = self.charset.as_deref().or_else(|| {
+            if self.content_type == ContentType::Html {
+                sniff_html_meta_charset(&self.bytes)
+            } else {
+                None
+            }
+        });
 
         if let Some(label) = label
             && let Some(encoding) = Encoding::for_label(label.as_bytes())
@@ -166,7 +182,6 @@ impl FetchResponse {
         String::from_utf8_lossy(&self.bytes).into_owned()
     }
 
-    /// Converts the fetched payload into a render-agnostic [`Document`] IR.
     pub fn into_document(self) -> Result<Document, CoreError> {
         match &self.content_type {
             ContentType::Html => {
@@ -189,8 +204,15 @@ impl FetchResponse {
     }
 }
 
-/// Scans the leading 2 KiB of an HTML document for `<meta charset="...">` or
-/// `<meta http-equiv="content-type" content="...; charset=...">`.
+/// Parsed document paired with HTTP cache telemetry.
+#[derive(Debug, Clone)]
+pub struct LoadResult {
+    pub document: Document,
+    pub status: u16,
+    pub from_cache: bool,
+    pub revalidated: bool,
+}
+
 fn sniff_html_meta_charset(bytes: &[u8]) -> Option<&str> {
     let head_len = bytes.len().min(2048);
     let head = std::str::from_utf8(&bytes[..head_len]).ok()?;
@@ -222,55 +244,150 @@ fn sniff_html_meta_charset(bytes: &[u8]) -> Option<&str> {
     }
 }
 
+fn extract_cache_headers(headers: &reqwest::header::HeaderMap) -> CacheResponseHeaders {
+    let cc_raw = headers
+        .get(reqwest::header::CACHE_CONTROL)
+        .and_then(|v| v.to_str().ok());
+    let etag = headers
+        .get(reqwest::header::ETAG)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let last_modified = headers
+        .get(reqwest::header::LAST_MODIFIED)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    CacheResponseHeaders {
+        cache_control: CacheControl::parse(cc_raw),
+        etag,
+        last_modified,
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct HttpClient {
     client: reqwest::Client,
     config: HttpConfig,
+    cookies: SharedCookieJar,
+    cache: Arc<Mutex<HttpCache>>,
 }
 
 impl HttpClient {
     pub fn new(config: HttpConfig) -> Result<Self, CoreError> {
+        let jar = match &config.cookie_file {
+            Some(path) => CookieJar::load_from_file(path)?,
+            None => CookieJar::new(),
+        };
+        let cookies = SharedCookieJar::new(jar);
+        let cache = Arc::new(Mutex::new(HttpCache::new(config.cache)));
+
         let client = reqwest::Client::builder()
             .user_agent(&config.user_agent)
             .connect_timeout(config.connect_timeout)
             .timeout(config.request_timeout)
             .redirect(Policy::limited(config.max_redirects))
+            .cookie_provider(Arc::new(cookies.clone()))
             .build()
             .map_err(|e| CoreError::Http(e.to_string()))?;
 
-        Ok(Self { client, config })
+        Ok(Self {
+            client,
+            config,
+            cookies,
+            cache,
+        })
     }
 
     pub fn with_defaults() -> Result<Self, CoreError> {
         Self::new(HttpConfig::default())
     }
 
-    /// Fetches either an `http(s)://` URL or a local `file://` URL with strict size caps.
+    pub fn cache_stats(&self) -> CacheStats {
+        self.cache
+            .lock()
+            .map(|c| c.stats())
+            .unwrap_or_default()
+    }
+
+    pub fn clear_cache(&self) -> usize {
+        self.cache.lock().map(|mut c| c.clear()).unwrap_or(0)
+    }
+
+    pub fn cookie_count(&self) -> usize {
+        self.cookies.len()
+    }
+
+    pub fn clear_cookies(&self) -> usize {
+        self.cookies.clear()
+    }
+
+    pub fn save_cookies(&self, path: &Path) -> Result<usize, CoreError> {
+        self.cookies.save_to_file(path)
+    }
+
+    /// Fetches either an `http(s)://` URL or a local `file://` URL using default cache policy.
     pub async fn fetch(&self, url: &Url) -> Result<FetchResponse, CoreError> {
+        let (resp, _, _) = self.fetch_with_policy(url, CachePolicy::Default).await?;
+        Ok(resp)
+    }
+
+    pub async fn fetch_with_policy(
+        &self,
+        url: &Url,
+        policy: CachePolicy,
+    ) -> Result<(FetchResponse, bool, bool), CoreError> {
         match url.scheme() {
-            "http" | "https" => self.fetch_http(url).await,
-            "file" => self.fetch_file(url).await,
+            "http" | "https" => self.fetch_http_cached(url, policy).await,
+            "file" => Ok((self.fetch_file(url).await?, false, false)),
             other => Err(CoreError::UnsupportedScheme(other.to_string())),
         }
     }
 
-    /// Fetches a URL and parses it into a [`Document`] IR.
+    /// Fetches a URL and parses it into a [`Document`] IR using default caching.
     pub async fn load_document(&self, url: &Url) -> Result<Document, CoreError> {
-        let response = self.fetch(url).await?;
-        response.into_document()
+        let result = self
+            .load_document_with_policy(url, CachePolicy::Default)
+            .await?;
+        Ok(result.document)
     }
 
-    /// Submits a serialized HTML form (`GET` query or `POST` `application/x-www-form-urlencoded`)
-    /// and parses the response into a [`Document`] IR.
-    pub async fn submit_form(&self, submission: &FormSubmission) -> Result<Document, CoreError> {
+    /// Fetches a URL with explicit [`CachePolicy`] and returns the parsed [`Document`] plus cache metadata.
+    pub async fn load_document_with_policy(
+        &self,
+        url: &Url,
+        policy: CachePolicy,
+    ) -> Result<LoadResult, CoreError> {
+        let (response, from_cache, revalidated) = self.fetch_with_policy(url, policy).await?;
+        let status = response.status;
+        let document = response.into_document()?;
+        Ok(LoadResult {
+            document,
+            status,
+            from_cache,
+            revalidated,
+        })
+    }
+
+    /// Submits a serialized HTML form (`GET` query or `POST` `application/x-www-form-urlencoded`).
+    /// `POST` responses are never cached and invalidate any cached `GET` entry for the target URL.
+    pub async fn submit_form(&self, submission: &FormSubmission) -> Result<LoadResult, CoreError> {
         match submission.method {
-            FormMethod::Get => self.load_document(&submission.url).await,
+            FormMethod::Get => {
+                self.load_document_with_policy(&submission.url, CachePolicy::Default)
+                    .await
+            }
             FormMethod::Post => {
                 if !matches!(submission.url.scheme(), "http" | "https") {
                     return Err(CoreError::UnsupportedScheme(
                         submission.url.scheme().to_string(),
                     ));
                 }
+                if let Ok(mut cache) = self.cache.lock() {
+                    cache.invalidate(&submission.url);
+                }
+
                 let body = submission.body.clone().unwrap_or_default();
                 let response = self
                     .client
@@ -287,32 +404,90 @@ impl HttpClient {
                     .send()
                     .await
                     .map_err(|e| CoreError::Http(e.to_string()))?;
-                let fetched = self.consume_http_response(response).await?;
-                fetched.into_document()
+                let (fetched, _) = self.consume_http_response(response).await?;
+                let status = fetched.status;
+                let document = fetched.into_document()?;
+                Ok(LoadResult {
+                    document,
+                    status,
+                    from_cache: false,
+                    revalidated: false,
+                })
             }
         }
     }
 
-    async fn fetch_http(&self, url: &Url) -> Result<FetchResponse, CoreError> {
-        let response = self
-            .client
-            .get(url.as_str())
-            .header(
-                reqwest::header::ACCEPT,
-                "text/html,application/xhtml+xml,text/plain;q=0.9,application/json;q=0.8,*/*;q=0.1",
-            )
+    async fn fetch_http_cached(
+        &self,
+        url: &Url,
+        policy: CachePolicy,
+    ) -> Result<(FetchResponse, bool, bool), CoreError> {
+        let lookup = self
+            .cache
+            .lock()
+            .map(|mut c| c.lookup(url, policy))
+            .unwrap_or(CacheLookup::Miss);
+
+        let validators = match lookup {
+            CacheLookup::Fresh(resp) => return Ok((resp, true, false)),
+            CacheLookup::Revalidate {
+                response,
+                etag,
+                last_modified,
+            } => Some((response, etag, last_modified)),
+            CacheLookup::Miss => None,
+        };
+
+        let mut req = self.client.get(url.as_str()).header(
+            reqwest::header::ACCEPT,
+            "text/html,application/xhtml+xml,text/plain;q=0.9,application/json;q=0.8,*/*;q=0.1",
+        );
+
+        if let Some((_, ref etag, ref last_modified)) = validators {
+            if let Some(tag) = etag {
+                req = req.header(reqwest::header::IF_NONE_MATCH, tag);
+            }
+            if let Some(lm) = last_modified {
+                req = req.header(reqwest::header::IF_MODIFIED_SINCE, lm);
+            }
+        }
+
+        let response = req
             .send()
             .await
             .map_err(|e| CoreError::Http(e.to_string()))?;
-        self.consume_http_response(response).await
+
+        if response.status() == reqwest::StatusCode::NOT_MODIFIED
+            && let Some((cached_fallback, _, _)) = validators
+        {
+            let hdrs = extract_cache_headers(response.headers());
+            let refreshed = self
+                .cache
+                .lock()
+                .ok()
+                .and_then(|mut c| c.refresh_not_modified(url, &hdrs))
+                .unwrap_or(cached_fallback);
+            return Ok((refreshed, true, true));
+        }
+
+        let (fetched, cache_headers) = self.consume_http_response(response).await?;
+        if let Ok(mut cache) = self.cache.lock() {
+            cache.store(url, &fetched, &cache_headers);
+            if fetched.final_url != *url {
+                cache.store(&fetched.final_url, &fetched, &cache_headers);
+            }
+        }
+
+        Ok((fetched, false, false))
     }
 
     async fn consume_http_response(
         &self,
         mut response: reqwest::Response,
-    ) -> Result<FetchResponse, CoreError> {
+    ) -> Result<(FetchResponse, CacheResponseHeaders), CoreError> {
         let status = response.status().as_u16();
         let final_url = response.url().clone();
+        let cache_headers = extract_cache_headers(response.headers());
 
         if let Some(len) = response.content_length()
             && len as usize > self.config.max_response_bytes
@@ -352,13 +527,16 @@ impl HttpClient {
             });
         }
 
-        Ok(FetchResponse {
-            final_url,
-            status,
-            content_type,
-            charset,
-            bytes,
-        })
+        Ok((
+            FetchResponse {
+                final_url,
+                status,
+                content_type,
+                charset,
+                bytes,
+            },
+            cache_headers,
+        ))
     }
 
     async fn fetch_file(&self, url: &Url) -> Result<FetchResponse, CoreError> {
@@ -416,7 +594,6 @@ mod tests {
 
     #[test]
     fn decodes_windows_1252_via_meta_charset() {
-        // 0xE9 is 'é' in Windows-1252 / ISO-8859-1
         let resp = FetchResponse {
             final_url: Url::parse("https://example.com/").unwrap(),
             status: 200,

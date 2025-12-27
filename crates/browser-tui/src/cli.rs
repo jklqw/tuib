@@ -25,6 +25,18 @@ pub struct Cli {
     #[arg(long, default_value = DEFAULT_SEARCH_ENGINE_TEMPLATE)]
     pub search_engine: String,
 
+    /// Opt-in persistent cookie file (saved with 0600 permissions on exit; ephemeral in-memory if omitted)
+    #[arg(long, value_name = "PATH")]
+    pub cookie_file: Option<PathBuf>,
+
+    /// Disable the in-memory LRU HTTP response cache
+    #[arg(long)]
+    pub no_cache: bool,
+
+    /// Maximum memory budget for the LRU HTTP response cache in MiB (default: 16)
+    #[arg(long, default_value_t = 16)]
+    pub cache_max_mb: usize,
+
     /// HTTP request timeout in seconds
     #[arg(long, default_value_t = 20)]
     pub timeout_secs: u64,

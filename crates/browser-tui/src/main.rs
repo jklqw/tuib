@@ -6,13 +6,15 @@ mod logging;
 mod tabs;
 mod terminal;
 
-use std::{collections::HashMap, io, process::ExitCode, time::Duration};
+use std::{collections::HashMap, io, path::PathBuf, process::ExitCode, time::Duration};
 
-use browser_core::{Document, HttpClient, HttpConfig, normalize_target};
+use browser_core::{
+    CacheConfig, Document, HttpClient, HttpConfig, normalize_target,
+};
 use browser_widgets::DocumentLayout;
 use clap::Parser;
 use tokio::task::JoinHandle;
-use tracing::{error, info};
+use tracing::{error, info, warn};
 
 use crate::{
     app::{AppState, Command, Message, map_key, update, view},
@@ -25,9 +27,17 @@ use crate::{
 async fn main() -> ExitCode {
     let cli = Cli::parse();
 
+    let cache_config = CacheConfig {
+        enabled: !cli.no_cache,
+        max_bytes: cli.cache_max_mb.saturating_mul(1024 * 1024),
+        ..Default::default()
+    };
+
     let http_config = HttpConfig {
         request_timeout: Duration::from_secs(cli.timeout_secs),
         max_response_bytes: cli.max_bytes,
+        cache: cache_config,
+        cookie_file: cli.cookie_file.clone(),
         ..Default::default()
     };
 
@@ -53,7 +63,7 @@ async fn main() -> ExitCode {
     }
 
     info!(target = ?cli.target, "starting tui-browser");
-    match run_tui(client, cli.target, cli.search_engine).await {
+    let exit = match run_tui(client.clone(), cli.target, cli.search_engine).await {
         Ok(()) => {
             info!("exiting cleanly");
             ExitCode::SUCCESS
@@ -63,6 +73,19 @@ async fn main() -> ExitCode {
             eprintln!("error: {err}");
             ExitCode::FAILURE
         }
+    };
+
+    persist_cookies_if_configured(&client, cli.cookie_file.as_ref());
+    exit
+}
+
+fn persist_cookies_if_configured(client: &HttpClient, cookie_file: Option<&PathBuf>) {
+    let Some(path) = cookie_file else {
+        return;
+    };
+    match client.save_cookies(path) {
+        Ok(saved) => info!(saved, path = %path.display(), "persisted cookies"),
+        Err(err) => warn!(error = %err, path = %path.display(), "failed to persist cookies"),
     }
 }
 
@@ -162,10 +185,14 @@ async fn run_tui(
                 tab_id,
                 request_id,
                 document,
+                from_cache,
+                revalidated,
             }) => Message::PageLoaded {
                 tab_id,
                 request_id,
                 document,
+                from_cache,
+                revalidated,
             },
             Event::App(AppEvent::LoadFailed {
                 tab_id,
@@ -203,20 +230,23 @@ fn spawn_command(
             tab_id,
             request_id,
             url,
+            cache_policy,
         } => {
             if let Some(prev) = inflight.remove(&tab_id) {
                 prev.abort();
             }
             let client = client.clone();
             let target = url.to_string();
-            info!(tab_id, request_id, url = %url, "starting background fetch");
+            info!(tab_id, request_id, url = %url, policy = ?cache_policy, "starting background fetch");
 
             let handle = tokio::spawn(async move {
-                let app_event = match client.load_document(&url).await {
-                    Ok(doc) => AppEvent::PageLoaded {
+                let app_event = match client.load_document_with_policy(&url, cache_policy).await {
+                    Ok(res) => AppEvent::PageLoaded {
                         tab_id,
                         request_id,
-                        document: Box::new(doc),
+                        document: Box::new(res.document),
+                        from_cache: res.from_cache,
+                        revalidated: res.revalidated,
                     },
                     Err(err) => AppEvent::LoadFailed {
                         tab_id,
@@ -239,14 +269,22 @@ fn spawn_command(
             }
             let client = client.clone();
             let target = submission.url.to_string();
-            info!(tab_id, request_id, url = %submission.url, method = submission.method.as_str(), "submitting form");
+            info!(
+                tab_id,
+                request_id,
+                url = %submission.url,
+                method = submission.method.as_str(),
+                "submitting form"
+            );
 
             let handle = tokio::spawn(async move {
                 let app_event = match client.submit_form(&submission).await {
-                    Ok(doc) => AppEvent::PageLoaded {
+                    Ok(res) => AppEvent::PageLoaded {
                         tab_id,
                         request_id,
-                        document: Box::new(doc),
+                        document: Box::new(res.document),
+                        from_cache: res.from_cache,
+                        revalidated: res.revalidated,
                     },
                     Err(err) => AppEvent::LoadFailed {
                         tab_id,
@@ -263,6 +301,20 @@ fn spawn_command(
             if let Some(handle) = inflight.remove(&tab_id) {
                 handle.abort();
             }
+        }
+        Command::ClearCache => {
+            let removed = client.clear_cache();
+            let stats = client.cache_stats();
+            let _ = tx.send(Event::App(AppEvent::StatusNote(format!(
+                "Cleared {removed} cached pages (session hits: {}, 304s: {})",
+                stats.hits, stats.revalidations
+            ))));
+        }
+        Command::ClearCookies => {
+            let removed = client.clear_cookies();
+            let _ = tx.send(Event::App(AppEvent::StatusNote(format!(
+                "Cleared {removed} session cookies"
+            ))));
         }
         Command::CopyToClipboard { text, label } => {
             tokio::task::spawn_blocking(move || {
