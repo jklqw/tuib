@@ -2,6 +2,9 @@
 
 All notable milestones of `tui-browser`, organized by incremental development phase.
 
+## [2.0.4] — Fix `Command::CopyToClipboard` `label` Field in `browser-tui`
+- Passed `label` in `Message::YankNearestCodeBlock` and `Message::VisualYank` (`E0063`) and updated matching test patterns (`E0027`) in `crates/browser-tui/src/app.rs`.
+
 ## [2.0.3] — Final `browser-tui` Compile & Clippy Polish
 - Fixed `tab.document` -> `tab.full_document` in `Message::ToggleImages` (`crates/browser-tui/src/app.rs`).
 - Removed redundant `.clone()` in `archive.rs` test, `.peekable()` in `external.rs`, and closure wrapper in `blocker.rs`.

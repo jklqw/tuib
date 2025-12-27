@@ -2920,7 +2920,7 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
             let msg = format!("Yanked {label} ({line_count} lines)");
             state.status_message = msg.clone();
             state.push_toast(msg, ToastLevel::Success);
-            Some(Command::CopyToClipboard { text })
+            Some(Command::CopyToClipboard { text, label })
         }
         Message::EnterVisualSelect => {
             let tab = state.tabs.active();
@@ -3006,10 +3006,11 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
                 .current_layout()
                 .extract_plain_lines(anchor, cursor);
             let count = anchor.abs_diff(cursor) + 1;
-            let msg = format!("Yanked {count} selected line(s)");
+            let label = format!("{count} selected line(s)");
+            let msg = format!("Yanked {label}");
             state.status_message = msg.clone();
             state.push_toast(msg, ToastLevel::Success);
-            Some(Command::CopyToClipboard { text })
+            Some(Command::CopyToClipboard { text, label })
         }
         Message::VisualCancel => {
             state.mode = Mode::Normal;
@@ -4485,10 +4486,10 @@ mod tests {
 
         let c_msg = map_key(&state, key(KeyCode::Char('c')));
         let yank_cmd = update(&mut state, c_msg);
-        assert!(matches!(
-            yank_cmd,
-            Some(Command::CopyToClipboard { ref text }) if text.contains("browser-core")
-        ));
+        let Some(Command::CopyToClipboard { text, .. }) = yank_cmd else {
+            panic!("expected CopyToClipboard");
+        };
+        assert!(text.contains("browser-core"));
 
         let g = map_key(&state, key(KeyCode::Char('g')));
         update(&mut state, g);
@@ -4513,9 +4514,9 @@ mod tests {
         let yank = map_key(&state, key(KeyCode::Char('y')));
         let vis_cmd = update(&mut state, yank);
         assert_eq!(state.mode, Mode::Normal);
-        assert!(matches!(
-            vis_cmd,
-            Some(Command::CopyToClipboard { ref text }) if text.contains("Lightweight TUI Browser")
-        ));
+        let Some(Command::CopyToClipboard { text, .. }) = vis_cmd else {
+            panic!("expected CopyToClipboard");
+        };
+        assert!(text.contains("Lightweight TUI Browser"));
     }
 }
