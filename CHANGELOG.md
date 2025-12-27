@@ -2,6 +2,10 @@
 
 All notable milestones of `tui-browser`, organized by incremental development phase.
 
+## [1.2.5] — Clippy Clean Across `browser-widgets` & `browser-tui`
+- Replaced `.is_some_and(...).then_some(...).unwrap_or(0)` with `if ... else` in `document_view.rs` and `app.rs` (resolving `clippy::obfuscated_if_else`).
+- Replaced `if total_demand > 0 { ... / total_demand }` with `checked_div` in `layout.rs` and `if count > 0 { ... % count }` with `checked_rem`/`checked_sub` in `app.rs` (resolving `clippy::manual_checked_ops`).
+
 ## [1.2.4] — Final Rustfmt Diff in `math.rs`
 - Wrapped the two `segs.iter().any(...)` closures in `crates/browser-core/src/math.rs` to match `rustfmt` cleanly.
 

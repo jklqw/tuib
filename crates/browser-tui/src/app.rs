@@ -2102,8 +2102,8 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
         Message::PickerDown => {
             if let Mode::Picker { kind } = state.mode {
                 let count = state.picker_match_count(kind);
-                if count > 0 {
-                    state.picker.selected = (state.picker.selected + 1) % count;
+                if let Some(next) = (state.picker.selected + 1).checked_rem(count) {
+                    state.picker.selected = next;
                 }
             }
             None
@@ -2111,8 +2111,12 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
         Message::PickerUp => {
             if let Mode::Picker { kind } = state.mode {
                 let count = state.picker_match_count(kind);
-                if count > 0 {
-                    state.picker.selected = (state.picker.selected + count - 1) % count;
+                if let Some(last) = count.checked_sub(1) {
+                    state.picker.selected = if state.picker.selected == 0 {
+                        last
+                    } else {
+                        state.picker.selected - 1
+                    };
                 }
             }
             None
@@ -2375,12 +2379,12 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
                     let tab = state.tabs.active();
                     let abs_row = tab.scroll_y.saturating_add(rel_row);
                     let layout = tab.current_layout();
-                    let skip_x = layout
-                        .lines
-                        .get(abs_row)
-                        .is_some_and(|l| l.scrollable_x)
-                        .then_some(tab.scroll_x)
-                        .unwrap_or(0);
+                    let line = layout.lines.get(abs_row);
+                    let skip_x = if line.is_some_and(|l| l.scrollable_x) {
+                        tab.scroll_x
+                    } else {
+                        0
+                    };
                     let abs_col = rel_col.saturating_add(skip_x);
                     (
                         layout.link_at(abs_row, abs_col),

@@ -743,9 +743,9 @@ impl<'t> LayoutBuilder<'t> {
                 .map(|&w| w.saturating_sub(min_col))
                 .collect();
             let total_demand: usize = demand.iter().sum();
-            if total_demand > 0 {
-                for i in 0..col_count {
-                    widths[i] += (demand[i] * extra_pool) / total_demand;
+            for (width, &col_demand) in widths.iter_mut().zip(&demand) {
+                if let Some(share) = (col_demand * extra_pool).checked_div(total_demand) {
+                    *width += share;
                 }
             }
             widths

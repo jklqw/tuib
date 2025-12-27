@@ -200,13 +200,12 @@ impl DocumentView<'_> {
             if hit.row < self.scroll_y || hit.row >= visible_end {
                 continue;
             }
-            let skip_x = self
-                .layout
-                .lines
-                .get(hit.row)
-                .is_some_and(|l| l.scrollable_x)
-                .then_some(self.scroll_x)
-                .unwrap_or(0);
+            let line = self.layout.lines.get(hit.row);
+            let skip_x = if line.is_some_and(|l| l.scrollable_x) {
+                self.scroll_x
+            } else {
+                0
+            };
 
             let vis_start = hit.col_start.max(skip_x);
             let vis_end = hit.col_end.min(skip_x.saturating_add(inner.width as usize));
@@ -253,13 +252,12 @@ impl DocumentView<'_> {
                 continue;
             }
 
-            let skip_x = self
-                .layout
-                .lines
-                .get(hint.row)
-                .is_some_and(|l| l.scrollable_x)
-                .then_some(self.scroll_x)
-                .unwrap_or(0);
+            let line = self.layout.lines.get(hint.row);
+            let skip_x = if line.is_some_and(|l| l.scrollable_x) {
+                self.scroll_x
+            } else {
+                0
+            };
 
             if hint.col < skip_x {
                 continue;
