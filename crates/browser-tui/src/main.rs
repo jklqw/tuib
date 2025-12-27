@@ -9,7 +9,8 @@ mod terminal;
 use std::{collections::HashMap, io, path::PathBuf, process::ExitCode, time::Duration};
 
 use browser_core::{
-    CacheConfig, Document, HttpClient, HttpConfig, normalize_target,
+    BookmarkStore, CacheConfig, Document, GlobalHistoryStore, HttpClient, HttpConfig,
+    normalize_target,
 };
 use browser_widgets::DocumentLayout;
 use clap::Parser;
@@ -22,6 +23,27 @@ use crate::{
     event::{AppEvent, Event, EventLoop},
     terminal::TerminalGuard,
 };
+
+#[derive(Debug, Clone)]
+struct StoragePaths {
+    bookmarks: PathBuf,
+    history: PathBuf,
+}
+
+impl StoragePaths {
+    fn from_dir(dir: PathBuf) -> Self {
+        Self {
+            bookmarks: dir.join("bookmarks.jsonl"),
+            history: dir.join("history.jsonl"),
+        }
+    }
+
+    fn default_dir() -> PathBuf {
+        dirs::data_local_dir()
+            .unwrap_or_else(std::env::temp_dir)
+            .join("tui-browser")
+    }
+}
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -62,8 +84,19 @@ async fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
 
+    let data_dir = cli.data_dir.unwrap_or_else(StoragePaths::default_dir);
+    let storage_paths = StoragePaths::from_dir(data_dir);
+
     info!(target = ?cli.target, "starting tui-browser");
-    let exit = match run_tui(client.clone(), cli.target, cli.search_engine).await {
+    let exit = match run_tui(
+        client.clone(),
+        cli.target,
+        cli.search_engine,
+        storage_paths,
+        !cli.no_history,
+    )
+    .await
+    {
         Ok(()) => {
             info!("exiting cleanly");
             ExitCode::SUCCESS
@@ -153,13 +186,33 @@ async fn run_tui(
     client: HttpClient,
     initial_target: Option<String>,
     search_engine: String,
+    storage_paths: StoragePaths,
+    record_history: bool,
 ) -> io::Result<()> {
+    let bookmarks = match BookmarkStore::load_from_file(&storage_paths.bookmarks) {
+        Ok(store) => store,
+        Err(err) => {
+            warn!(error = %err, "failed to load bookmarks; starting empty");
+            BookmarkStore::new()
+        }
+    };
+    let global_history = match GlobalHistoryStore::load_from_file(&storage_paths.history) {
+        Ok(store) => store,
+        Err(err) => {
+            warn!(error = %err, "failed to load global history; starting empty");
+            GlobalHistoryStore::default()
+        }
+    };
+
     let mut terminal = TerminalGuard::enter();
     let initial_size = terminal.size()?;
-    let mut state = AppState::with_search_engine(
+    let mut state = AppState::with_storage(
         initial_size.width,
         initial_size.height,
         search_engine,
+        bookmarks,
+        global_history,
+        record_history,
     );
     let mut events = EventLoop::new(Duration::from_millis(100));
     let mut inflight: HashMap<u64, JoinHandle<()>> = HashMap::new();
@@ -167,7 +220,7 @@ async fn run_tui(
     if let Some(target) = initial_target
         && let Some(cmd) = update(&mut state, Message::Navigate(target))
     {
-        spawn_command(cmd, &client, events.sender(), &mut inflight);
+        spawn_command(cmd, &client, &storage_paths, events.sender(), &mut inflight);
     }
 
     while !state.should_quit {
@@ -209,7 +262,7 @@ async fn run_tui(
         };
 
         if let Some(cmd) = update(&mut state, msg) {
-            spawn_command(cmd, &client, events.sender(), &mut inflight);
+            spawn_command(cmd, &client, &storage_paths, events.sender(), &mut inflight);
         }
     }
 
@@ -222,6 +275,7 @@ async fn run_tui(
 fn spawn_command(
     cmd: Command,
     client: &HttpClient,
+    storage_paths: &StoragePaths,
     tx: tokio::sync::mpsc::UnboundedSender<Event>,
     inflight: &mut HashMap<u64, JoinHandle<()>>,
 ) {
@@ -315,6 +369,25 @@ fn spawn_command(
             let _ = tx.send(Event::App(AppEvent::StatusNote(format!(
                 "Cleared {removed} session cookies"
             ))));
+        }
+        Command::PersistBookmarks(store) => {
+            let path = storage_paths.bookmarks.clone();
+            tokio::task::spawn_blocking(move || {
+                if let Err(err) = store.save_to_file(&path) {
+                    warn!(error = %err, path = %path.display(), "failed to save bookmarks");
+                    let _ = tx.send(Event::App(AppEvent::StatusNote(format!(
+                        "Bookmark save failed: {err}"
+                    ))));
+                }
+            });
+        }
+        Command::PersistHistory(store) => {
+            let path = storage_paths.history.clone();
+            tokio::task::spawn_blocking(move || {
+                if let Err(err) = store.save_to_file(&path) {
+                    warn!(error = %err, path = %path.display(), "failed to save global history");
+                }
+            });
         }
         Command::CopyToClipboard { text, label } => {
             tokio::task::spawn_blocking(move || {

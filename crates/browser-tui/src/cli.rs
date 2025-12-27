@@ -25,6 +25,14 @@ pub struct Cli {
     #[arg(long, default_value = DEFAULT_SEARCH_ENGINE_TEMPLATE)]
     pub search_engine: String,
 
+    /// Directory for persistent bookmarks.jsonl and history.jsonl (defaults to $XDG_DATA_HOME/tui-browser)
+    #[arg(long, value_name = "DIR")]
+    pub data_dir: Option<PathBuf>,
+
+    /// Disable recording visits into persistent global history
+    #[arg(long)]
+    pub no_history: bool,
+
     /// Opt-in persistent cookie file (saved with 0600 permissions on exit; ephemeral in-memory if omitted)
     #[arg(long, value_name = "PATH")]
     pub cookie_file: Option<PathBuf>,

@@ -17,6 +17,7 @@ pub struct AddressBar<'a> {
     spinner_frame: usize,
     can_back: bool,
     can_forward: bool,
+    bookmarked: bool,
 }
 
 impl<'a> AddressBar<'a> {
@@ -29,6 +30,7 @@ impl<'a> AddressBar<'a> {
             spinner_frame: 0,
             can_back: false,
             can_forward: false,
+            bookmarked: false,
         }
     }
 
@@ -51,6 +53,11 @@ impl<'a> AddressBar<'a> {
     pub fn history(mut self, can_back: bool, can_forward: bool) -> Self {
         self.can_back = can_back;
         self.can_forward = can_forward;
+        self
+    }
+
+    pub fn bookmarked(mut self, bookmarked: bool) -> Self {
+        self.bookmarked = bookmarked;
         self
     }
 
@@ -88,7 +95,8 @@ impl<'a> AddressBar<'a> {
         } else {
             5
         };
-        nav_w + state_w
+        let star_w = if self.bookmarked && !self.editing { 2 } else { 0 };
+        nav_w + state_w + star_w
     }
 }
 
@@ -142,20 +150,29 @@ impl Widget for AddressBar<'_> {
             self.address.to_string()
         };
 
-        let line = Line::from(vec![
+        let mut spans = vec![
             Span::styled("[", Style::default().fg(Color::DarkGray)),
             Span::styled("<", back_style),
             Span::raw(" "),
             Span::styled(">", fwd_style),
             Span::styled("] ", Style::default().fg(Color::DarkGray)),
             Span::styled(prefix, prefix_style),
-            Span::styled(
-                displayed_text,
+        ];
+        if self.bookmarked && !self.editing {
+            spans.push(Span::styled(
+                "★ ",
                 Style::default()
-                    .fg(Color::White)
+                    .fg(Color::Yellow)
                     .add_modifier(Modifier::BOLD),
-            ),
-        ]);
+            ));
+        }
+        spans.push(Span::styled(
+            displayed_text,
+            Style::default()
+                .fg(Color::White)
+                .add_modifier(Modifier::BOLD),
+        ));
+        let line = Line::from(spans);
 
         let title = if self.editing {
             " Enter URL or Search Query (Enter: go, Esc: cancel) "

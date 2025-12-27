@@ -3,6 +3,7 @@ pub mod document_view;
 pub mod hints;
 pub mod layout;
 pub mod outline_pane;
+pub mod picker_modal;
 pub mod search;
 pub mod status_bar;
 pub mod tab_bar;
@@ -11,9 +12,11 @@ pub use address_bar::AddressBar;
 pub use document_view::DocumentView;
 pub use hints::{HINT_ALPHABET, HintMatch, LinkHint, generate_visible_hints, match_hints};
 pub use layout::{
-    AnchorRow, DocumentLayout, FormControlRow, HeadingRow, LayoutCache, LinkSpan, VirtualLine, VirtualSpan,
+    AnchorRow, DocumentLayout, FormControlRow, HeadingRow, LayoutCache, LinkSpan, VirtualLine,
+    VirtualSpan,
 };
 pub use outline_pane::OutlinePane;
+pub use picker_modal::{PickerItem, PickerModal};
 pub use search::{SearchMatch, find_matches, first_match_from_row};
 pub use status_bar::{SPINNER_FRAMES, StatusBar};
 pub use tab_bar::{TabBar, TabItem};

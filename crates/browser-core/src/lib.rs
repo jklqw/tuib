@@ -8,6 +8,7 @@ pub mod http;
 pub mod navigation;
 pub mod reader;
 pub mod sanitize;
+pub mod storage;
 
 pub use cache::{
     CacheConfig, CacheControl, CacheLookup, CachePolicy, CacheResponseHeaders, CacheStats,
@@ -30,3 +31,7 @@ pub use navigation::{
 };
 pub use reader::extract_reader_document;
 pub use sanitize::{sanitize_inline_text, sanitize_terminal_text};
+pub use storage::{
+    Bookmark, BookmarkStore, DEFAULT_MAX_HISTORY_ENTRIES, GlobalHistoryEntry, GlobalHistoryStore,
+    fuzzy_score, fuzzy_score_pair,
+};

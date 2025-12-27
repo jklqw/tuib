@@ -1,10 +1,11 @@
 use browser_core::{
-    CachePolicy, DEFAULT_SEARCH_ENGINE_TEMPLATE, Document, FormControlKind, FormSubmission,
-    build_submission, is_same_document_url, resolve_address_input, select_radio, toggle_checkbox,
+    BookmarkStore, CachePolicy, DEFAULT_SEARCH_ENGINE_TEMPLATE, Document, FormControlKind,
+    FormSubmission, GlobalHistoryStore, build_submission, is_same_document_url,
+    resolve_address_input, select_radio, toggle_checkbox,
 };
 use browser_widgets::{
-    AddressBar, DocumentView, HintMatch, LinkHint, OutlinePane, StatusBar, TabBar,
-    generate_visible_hints, match_hints,
+    AddressBar, DocumentView, HintMatch, LinkHint, OutlinePane, PickerItem, PickerModal, StatusBar,
+    TabBar, generate_visible_hints, match_hints,
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{
@@ -28,12 +29,41 @@ pub enum FocusTarget {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PickerKind {
+    Bookmarks,
+    History,
+}
+
+impl PickerKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            PickerKind::Bookmarks => "Bookmarks",
+            PickerKind::History => "Global History",
+        }
+    }
+
+    pub fn toggled(self) -> Self {
+        match self {
+            PickerKind::Bookmarks => PickerKind::History,
+            PickerKind::History => PickerKind::Bookmarks,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct PickerState {
+    pub query: String,
+    pub selected: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     Normal,
     AddressInput,
     LinkHints { open_in_new_tab: bool },
     SearchInput,
     FormInput { field_id: usize },
+    Picker { kind: PickerKind },
 }
 
 impl Mode {
@@ -48,6 +78,8 @@ impl Mode {
             Mode::LinkHints { open_in_new_tab: true } => "HINTS+TAB",
             Mode::SearchInput => "SEARCH",
             Mode::FormInput { .. } => "FORM EDIT",
+            Mode::Picker { kind: PickerKind::Bookmarks } => "BOOKMARKS",
+            Mode::Picker { kind: PickerKind::History } => "HISTORY",
         }
     }
 
@@ -61,6 +93,7 @@ impl Mode {
             Mode::LinkHints { .. } => Color::Yellow,
             Mode::SearchInput => Color::Magenta,
             Mode::FormInput { .. } => Color::Green,
+            Mode::Picker { .. } => Color::LightMagenta,
         }
     }
 }
@@ -186,6 +219,8 @@ pub enum Command {
     },
     ClearCache,
     ClearCookies,
+    PersistBookmarks(BookmarkStore),
+    PersistHistory(GlobalHistoryStore),
 }
 
 #[derive(Debug)]
@@ -252,6 +287,18 @@ pub enum Message {
     FormEditClear,
     FormEditSubmit,
     FormEditExit,
+    // Bookmarks & Global History (Phase 5C)
+    ToggleBookmark,
+    OpenPicker(PickerKind),
+    PickerChar(char),
+    PickerBackspace,
+    PickerClear,
+    PickerDown,
+    PickerUp,
+    PickerSwitchKind,
+    PickerSelect { open_in_new_tab: bool },
+    PickerDeleteSelected,
+    PickerClose,
     // Reader Mode
     ToggleReaderMode,
     // History & External
@@ -292,6 +339,10 @@ pub struct AppState {
     pub tabs: TabManager,
     pub address_input: AddressInputState,
     pub link_hints: LinkHintsState,
+    pub picker: PickerState,
+    pub bookmarks: BookmarkStore,
+    pub global_history: GlobalHistoryStore,
+    pub record_global_history: bool,
     pub search_engine_template: String,
     pub terminal_width: u16,
     pub terminal_height: u16,
@@ -317,6 +368,24 @@ impl AppState {
         terminal_height: u16,
         search_engine_template: String,
     ) -> Self {
+        Self::with_storage(
+            terminal_width,
+            terminal_height,
+            search_engine_template,
+            BookmarkStore::new(),
+            GlobalHistoryStore::default(),
+            true,
+        )
+    }
+
+    pub fn with_storage(
+        terminal_width: u16,
+        terminal_height: u16,
+        search_engine_template: String,
+        bookmarks: BookmarkStore,
+        global_history: GlobalHistoryStore,
+        record_global_history: bool,
+    ) -> Self {
         let (viewport_width, viewport_height) =
             compute_viewport_inner(terminal_width, terminal_height, false);
         let tabs = TabManager::new(viewport_width);
@@ -328,6 +397,10 @@ impl AppState {
             tabs,
             address_input: AddressInputState::default(),
             link_hints: LinkHintsState::default(),
+            picker: PickerState::default(),
+            bookmarks,
+            global_history,
+            record_global_history,
             search_engine_template,
             terminal_width,
             terminal_height,
@@ -337,6 +410,26 @@ impl AppState {
             spinner_frame: 0,
             pending_key: None,
             should_quit: false,
+        }
+    }
+
+    pub fn picker_match_count(&self, kind: PickerKind) -> usize {
+        match kind {
+            PickerKind::Bookmarks => self.bookmarks.search(&self.picker.query).len(),
+            PickerKind::History => self.global_history.search(&self.picker.query).len(),
+        }
+    }
+
+    pub fn picker_selected_url(&self, kind: PickerKind) -> Option<String> {
+        match kind {
+            PickerKind::Bookmarks => {
+                let list = self.bookmarks.search(&self.picker.query);
+                list.get(self.picker.selected).map(|b| b.url.clone())
+            }
+            PickerKind::History => {
+                let list = self.global_history.search(&self.picker.query);
+                list.get(self.picker.selected).map(|h| h.url.clone())
+            }
         }
     }
 
@@ -751,6 +844,7 @@ pub fn map_key(state: &AppState, key: KeyEvent) -> Message {
         Mode::LinkHints { .. } => map_hint_key(key),
         Mode::SearchInput => map_search_key(key),
         Mode::FormInput { .. } => map_form_input_key(key),
+        Mode::Picker { .. } => map_picker_key(key),
         Mode::Normal => match state.focus {
             FocusTarget::Outline => map_outline_key(state, key),
             FocusTarget::Document => map_document_key(state, key),
@@ -823,6 +917,35 @@ fn map_form_input_key(key: KeyEvent) -> Message {
     }
 }
 
+fn map_picker_key(key: KeyEvent) -> Message {
+    if key.modifiers.contains(KeyModifiers::CONTROL) {
+        return match key.code {
+            KeyCode::Char('n') => Message::PickerDown,
+            KeyCode::Char('p') => Message::PickerUp,
+            KeyCode::Char('u') => Message::PickerClear,
+            KeyCode::Char('d') => Message::PickerDeleteSelected,
+            KeyCode::Char('t') => Message::PickerSelect {
+                open_in_new_tab: true,
+            },
+            _ => Message::Noop,
+        };
+    }
+
+    match key.code {
+        KeyCode::Esc => Message::PickerClose,
+        KeyCode::Down => Message::PickerDown,
+        KeyCode::Up => Message::PickerUp,
+        KeyCode::Tab | KeyCode::BackTab => Message::PickerSwitchKind,
+        KeyCode::Enter => Message::PickerSelect {
+            open_in_new_tab: key.modifiers.contains(KeyModifiers::ALT),
+        },
+        KeyCode::Delete => Message::PickerDeleteSelected,
+        KeyCode::Backspace => Message::PickerBackspace,
+        KeyCode::Char(c) => Message::PickerChar(c),
+        _ => Message::Noop,
+    }
+}
+
 fn map_outline_key(state: &AppState, key: KeyEvent) -> Message {
     if key.modifiers.contains(KeyModifiers::CONTROL) {
         return match key.code {
@@ -831,6 +954,7 @@ fn map_outline_key(state: &AppState, key: KeyEvent) -> Message {
             KeyCode::Char('w') => Message::CloseTab,
             KeyCode::Char('n') => Message::FocusNextField,
             KeyCode::Char('p') => Message::FocusPrevField,
+            KeyCode::Char('h') => Message::OpenPicker(PickerKind::History),
             _ => Message::Noop,
         };
     }
@@ -854,6 +978,8 @@ fn map_outline_key(state: &AppState, key: KeyEvent) -> Message {
         KeyCode::Enter => Message::OutlineJump { return_focus: true },
         KeyCode::Char(' ') => Message::OutlineJump { return_focus: false },
         KeyCode::Char('b') => Message::ToggleOutline,
+        KeyCode::Char('B') => Message::OpenPicker(PickerKind::Bookmarks),
+        KeyCode::Char('m') => Message::ToggleBookmark,
         KeyCode::Esc | KeyCode::Tab | KeyCode::Right | KeyCode::Char('l') => {
             Message::TogglePaneFocus
         }
@@ -894,6 +1020,7 @@ fn map_document_key(state: &AppState, key: KeyEvent) -> Message {
             KeyCode::Char('x') => Message::OpenExternalTarget,
             KeyCode::Char('c') => Message::ClearCache,
             KeyCode::Char('C') => Message::ClearCookies,
+            KeyCode::Char('h') => Message::OpenPicker(PickerKind::History),
             _ => Message::Noop,
         };
     }
@@ -1536,6 +1663,133 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
                 None
             }
         }
+        // ==================== Bookmarks & Global History (Phase 5C) ====================
+        Message::ToggleBookmark => {
+            let tab = state.tabs.active();
+            let url = tab.address.clone();
+            let title = tab.title().to_string();
+            if url.starts_with("about:") || url.trim().is_empty() {
+                state.status_message = "Cannot bookmark internal start page".to_string();
+                return None;
+            }
+            if state.bookmarks.contains(&url) {
+                state.bookmarks.remove_by_url(&url);
+                state.status_message = format!("Removed bookmark: {title}");
+            } else {
+                state.bookmarks.add_or_update(url, title.clone());
+                state.status_message = format!("Bookmarked: {title}");
+            }
+            Some(Command::PersistBookmarks(state.bookmarks.clone()))
+        }
+        Message::OpenPicker(kind) => {
+            state.picker.query.clear();
+            state.picker.selected = 0;
+            state.mode = Mode::Picker { kind };
+            None
+        }
+        Message::PickerChar(c) => {
+            state.picker.query.push(c);
+            state.picker.selected = 0;
+            None
+        }
+        Message::PickerBackspace => {
+            state.picker.query.pop();
+            state.picker.selected = 0;
+            None
+        }
+        Message::PickerClear => {
+            state.picker.query.clear();
+            state.picker.selected = 0;
+            None
+        }
+        Message::PickerDown => {
+            if let Mode::Picker { kind } = state.mode {
+                let count = state.picker_match_count(kind);
+                if count > 0 {
+                    state.picker.selected = (state.picker.selected + 1) % count;
+                }
+            }
+            None
+        }
+        Message::PickerUp => {
+            if let Mode::Picker { kind } = state.mode {
+                let count = state.picker_match_count(kind);
+                if count > 0 {
+                    state.picker.selected = (state.picker.selected + count - 1) % count;
+                }
+            }
+            None
+        }
+        Message::PickerSwitchKind => {
+            if let Mode::Picker { kind } = state.mode {
+                state.mode = Mode::Picker {
+                    kind: kind.toggled(),
+                };
+                state.picker.selected = 0;
+            }
+            None
+        }
+        Message::PickerSelect { open_in_new_tab } => {
+            let Mode::Picker { kind } = state.mode else {
+                return None;
+            };
+            let Some(raw_url) = state.picker_selected_url(kind) else {
+                state.mode = Mode::Normal;
+                state.status_message = "No entry selected".to_string();
+                return None;
+            };
+            state.mode = Mode::Normal;
+            let Ok(url) = Url::parse(&raw_url) else {
+                state.status_message = format!("Invalid stored URL: {raw_url}");
+                return None;
+            };
+            if open_in_new_tab {
+                let new_tab_id = state.tabs.open_new_tab(state.viewport_width, true);
+                state.focus = FocusTarget::Document;
+                state.navigate_tab_to_url(new_tab_id, url, true, None, CachePolicy::Default)
+            } else {
+                let tab_id = state.tabs.active().id;
+                state.focus = FocusTarget::Document;
+                state.navigate_tab_to_url(tab_id, url, true, None, CachePolicy::Default)
+            }
+        }
+        Message::PickerDeleteSelected => {
+            let Mode::Picker { kind } = state.mode else {
+                return None;
+            };
+            let Some(url) = state.picker_selected_url(kind) else {
+                return None;
+            };
+            match kind {
+                PickerKind::Bookmarks => {
+                    state.bookmarks.remove_by_url(&url);
+                    let remaining = state.picker_match_count(kind);
+                    if remaining == 0 {
+                        state.picker.selected = 0;
+                    } else if state.picker.selected >= remaining {
+                        state.picker.selected = remaining - 1;
+                    }
+                    state.status_message = format!("Deleted bookmark: {url}");
+                    Some(Command::PersistBookmarks(state.bookmarks.clone()))
+                }
+                PickerKind::History => {
+                    state.global_history.remove_by_url(&url);
+                    let remaining = state.picker_match_count(kind);
+                    if remaining == 0 {
+                        state.picker.selected = 0;
+                    } else if state.picker.selected >= remaining {
+                        state.picker.selected = remaining - 1;
+                    }
+                    state.status_message = format!("Removed from history: {url}");
+                    Some(Command::PersistHistory(state.global_history.clone()))
+                }
+            }
+        }
+        Message::PickerClose => {
+            state.mode = Mode::Normal;
+            state.status_message = "Closed picker".to_string();
+            None
+        }
         // ==================== Reader Mode ====================
         Message::ToggleReaderMode => {
             let vw = state.viewport_width;
@@ -1724,6 +1978,13 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
             if is_active {
                 state.status_message = status;
             }
+            if state.record_global_history
+                && let Some(ref url) = final_url
+                && matches!(url.scheme(), "http" | "https")
+                && state.global_history.record_visit(url.as_str(), &title)
+            {
+                return Some(Command::PersistHistory(state.global_history.clone()));
+            }
             None
         }
         Message::LoadFailed {
@@ -1817,7 +2078,8 @@ pub fn view(frame: &mut Frame, state: &AppState) {
         .editing(state.mode == Mode::AddressInput, state.address_input.cursor)
         .loading(tab.loading)
         .spinner_frame(state.spinner_frame)
-        .history(tab.history.can_go_back(), tab.history.can_go_forward());
+        .history(tab.history.can_go_back(), tab.history.can_go_forward())
+        .bookmarked(state.bookmarks.contains(&tab.address));
 
     if let Some((cx, cy)) = address_bar.cursor_position(rows[1]) {
         frame.set_cursor_position((cx, cy));
@@ -1898,6 +2160,43 @@ pub fn view(frame: &mut Frame, state: &AppState) {
             .loading(tab.loading, state.spinner_frame),
         rows[3],
     );
+
+    if let Mode::Picker { kind } = state.mode {
+        let items: Vec<PickerItem<'_>> = match kind {
+            PickerKind::Bookmarks => state
+                .bookmarks
+                .search(&state.picker.query)
+                .into_iter()
+                .map(|b| PickerItem {
+                    title: b.title.as_str(),
+                    url: b.url.as_str(),
+                    meta: "★".to_string(),
+                })
+                .collect(),
+            PickerKind::History => state
+                .global_history
+                .search(&state.picker.query)
+                .into_iter()
+                .map(|h| PickerItem {
+                    title: h.title.as_str(),
+                    url: h.url.as_str(),
+                    meta: format!("{}x", h.visit_count),
+                })
+                .collect(),
+        };
+
+        let empty_hint = match kind {
+            PickerKind::Bookmarks => "No bookmarks yet (press 'm' on any page to bookmark it)",
+            PickerKind::History => "No matching global history entries",
+        };
+
+        let modal = PickerModal::new(kind.label(), &state.picker.query, &items, state.picker.selected)
+            .empty_hint(empty_hint);
+        if let Some((cx, cy)) = modal.cursor_position(frame.area()) {
+            frame.set_cursor_position((cx, cy));
+        }
+        frame.render_widget(modal, frame.area());
+    }
 }
 
 #[cfg(test)]
@@ -2210,5 +2509,82 @@ mod tests {
         update(&mut state, g2);
         let gcap = map_key(&state, key(KeyCode::Char('C')));
         assert_eq!(update(&mut state, gcap), Some(Command::ClearCookies));
+    }
+
+    #[test]
+    fn bookmarks_and_global_history_picker_filter_open_and_delete() {
+        let mut state = AppState::new(100, 24);
+
+        // Load an HTTP page -> automatically records visit into global_history & requests persist
+        let cmd = update(&mut state, Message::Navigate("https://ratatui.rs/".into())).unwrap();
+        let Command::Fetch {
+            tab_id, request_id, ..
+        } = cmd
+        else {
+            panic!("expected fetch");
+        };
+        let mut doc = Document::welcome();
+        doc.url = Some(Url::parse("https://ratatui.rs/").unwrap());
+        doc.title = "Ratatui TUI".to_string();
+
+        let persist_hist = update(
+            &mut state,
+            Message::PageLoaded {
+                tab_id,
+                request_id,
+                document: Box::new(doc),
+                from_cache: false,
+                revalidated: false,
+            },
+        );
+        assert!(matches!(persist_hist, Some(Command::PersistHistory(_))));
+        assert_eq!(state.global_history.len(), 1);
+
+        // Press `m` to bookmark current page
+        let bm_msg = map_key(&state, key(KeyCode::Char('m')));
+        let persist_bm = update(&mut state, bm_msg);
+        assert!(matches!(persist_bm, Some(Command::PersistBookmarks(_))));
+        assert!(state.bookmarks.contains("https://ratatui.rs/"));
+
+        // Open Bookmarks picker (`B`), type fuzzy query "rtui", open in new tab (`Ctrl+t`)
+        let open_bm = map_key(&state, key(KeyCode::Char('B')));
+        update(&mut state, open_bm);
+        assert_eq!(
+            state.mode,
+            Mode::Picker {
+                kind: PickerKind::Bookmarks
+            }
+        );
+        for ch in "rtui".chars() {
+            let m = map_key(&state, key(KeyCode::Char(ch)));
+            update(&mut state, m);
+        }
+        assert_eq!(state.picker_match_count(PickerKind::Bookmarks), 1);
+
+        let open_new = map_key(
+            &state,
+            KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL),
+        );
+        let nav_cmd = update(&mut state, open_new).expect("expected fetch in new tab");
+        assert_eq!(state.tabs.len(), 2);
+        assert!(matches!(
+            nav_cmd,
+            Command::Fetch { url, .. } if url.as_str() == "https://ratatui.rs/"
+        ));
+
+        // Re-open Bookmarks modal, switch to History via Tab, delete entry via Delete
+        update(&mut state, Message::OpenPicker(PickerKind::Bookmarks));
+        let switch_msg = map_key(&state, key(KeyCode::Tab));
+        update(&mut state, switch_msg);
+        assert_eq!(
+            state.mode,
+            Mode::Picker {
+                kind: PickerKind::History
+            }
+        );
+        let del_msg = map_key(&state, key(KeyCode::Delete));
+        let del_cmd = update(&mut state, del_msg);
+        assert!(matches!(del_cmd, Some(Command::PersistHistory(_))));
+        assert!(state.global_history.is_empty());
     }
 }

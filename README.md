@@ -2,38 +2,41 @@
 
 A lightweight, minimal, terminal-based (TUI) web browser in Rust inspired by Basalt's three-crate architecture.
 
-## Current Milestone: Phase 5B — Session Cookies & Bounded LRU HTTP Cache
+## Current Milestone: Phase 5C — Persistent Bookmarks, Global History & Fuzzy Picker Modal (Phase 5 Complete)
 
 Phase 5 incremental breakdown:
 - **Phase 5A (done):** HTML forms IR, DOM parser, masked password layout, inline editing, and `GET`/`POST` submission.
-- **Phase 5B (current):** Privacy-first session cookie jar (`reqwest::cookie::CookieStore`, ephemeral by default, opt-in `0600` disk persistence) and bounded LRU HTTP cache honoring `Cache-Control`, `ETag`, `Last-Modified`, and `304 Not Modified` conditional revalidation for instant Back/Forward navigation.
-- **Phase 5C (next):** Persistent bookmarks & global history (`$XDG_DATA_HOME`, `0600` permissions) with a fuzzy-filter TUI modal.
+- **Phase 5B (done):** Session cookies (`CookieStore`, opt-in `0600` disk persistence) and bounded LRU HTTP cache (`Cache-Control`, `ETag`, `304 Not Modified`).
+- **Phase 5C (current):** Persistent JSONL bookmarks & bounded global history (`$XDG_DATA_HOME/tui-browser`, `0600` file permissions) with a live fuzzy-filter TUI modal (`PickerModal`) and `★` bookmark badge in `AddressBar`.
 
 ## Verify & Run
 
 ```bash
-# 1. Verify git integrity and all 7 incremental commits
+# 1. Verify git integrity and all 8 incremental commits
 git fsck --full
 git log --oneline
 
-# 2. Run all unit, cookie, cache, form, layout, and HTML fixture tests
+# 2. Run all workspace tests (storage, fuzzy search, 0600 perms, cookies, cache, forms, layout, TEA)
 cargo test --workspace
 
 # 3. Confirm zero UI crates exist in browser-core
 cargo tree -p browser-core
 
-# 4. Run with ephemeral in-memory cookies (default) or opt-in persistent cookie file
+# 4. Launch the interactive TUI browser
 cargo run -p browser-tui
-cargo run -p browser-tui -- --cookie-file ~/.local/share/tui-browser/cookies.tsv --cache-max-mb 32
+cargo run -p browser-tui -- --data-dir /tmp/tui-browser-data --no-history
 ```
 
-## New Controls & Flags (Phase 5B)
+## Bookmarks & History Controls (Phase 5C)
 
 | Key / Flag | Action |
 |---|---|
-| `H` / `L` (`Alt+Left` / `Right`) | Instant cached Back / Forward navigation (`CachePolicy::PreferCache`) |
-| `r` | Reload current tab with conditional `ETag` / `Last-Modified` revalidation |
-| `gc` | Clear in-memory LRU HTTP cache (prints session hit & `304` stats) |
-| `gC` | Clear all session cookies from memory |
-| `--cookie-file <PATH>` | Opt-in persistent cookie storage (saved with Unix `0600` permissions; session cookies never written to disk) |
-| `--no-cache` / `--cache-max-mb <MB>` | Disable HTTP cache or adjust bounded memory budget (default: 16 MiB, 64 entries) |
+| `m` | Toggle bookmark for the current page (`★` shown in `AddressBar`) |
+| `B` | Open fuzzy-filter **Bookmarks** modal |
+| `gh` / `Ctrl+h` | Open fuzzy-filter **Global History** modal |
+| `Tab` (in modal) | Switch between Bookmarks and Global History views |
+| `Enter` / `Ctrl+t` (in modal) | Open selected entry in current tab / new tab |
+| `Delete` / `Ctrl+d` (in modal) | Delete selected bookmark or history entry immediately |
+| `Up` / `Down` / `Ctrl+p` / `Ctrl+n` | Navigate filtered modal results (`Ctrl+u` clears filter, `Esc` closes) |
+| `--data-dir <DIR>` | Override persistence directory (default: `$XDG_DATA_HOME/tui-browser`) |
+| `--no-history` | Do not record page visits to persistent `history.jsonl` |
