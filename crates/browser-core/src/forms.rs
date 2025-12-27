@@ -156,10 +156,11 @@ pub fn select_radio(fields: &mut [FormField], target_id: usize) -> bool {
     };
 
     for field in fields.iter_mut() {
-        if field.form_id == form_id && field.name == name {
-            if let FormControlKind::Radio { checked, .. } = &mut field.kind {
-                *checked = field.id == target_id;
-            }
+        if field.form_id == form_id
+            && field.name == name
+            && let FormControlKind::Radio { checked, .. } = &mut field.kind
+        {
+            *checked = field.id == target_id;
         }
     }
     true

@@ -142,7 +142,10 @@ impl FeedDocBuilder {
         });
 
         let mut meta_spans = Vec::new();
-        if let Some(desc) = description.map(|d| strip_html_tags(&d)).filter(|s| !s.is_empty()) {
+        if let Some(desc) = description
+            .map(|d| strip_html_tags(&d))
+            .filter(|s| !s.is_empty())
+        {
             meta_spans.push(InlineSpan::italic(desc));
         }
         if let Some(href) = site_link {
@@ -204,12 +207,14 @@ impl FeedDocBuilder {
         });
 
         if let Some(d) = date.filter(|s| !s.is_empty()) {
-            self.blocks.push(Block::Paragraph(vec![InlineSpan::code(d)]));
+            self.blocks
+                .push(Block::Paragraph(vec![InlineSpan::code(d)]));
         }
 
         if let Some(body) = summary.filter(|s| !s.is_empty()) {
             let clipped = truncate_chars(&body, 600);
-            self.blocks.push(Block::Quote(vec![InlineSpan::plain(clipped)]));
+            self.blocks
+                .push(Block::Quote(vec![InlineSpan::plain(clipped)]));
         }
     }
 
@@ -340,8 +345,7 @@ fn extract_attr(attrs: &str, name: &str) -> Option<String> {
     let mut pos = 0usize;
     while let Some(rel) = lower[pos..].find(&pat) {
         let start = pos + rel;
-        let boundary_ok = start == 0
-            || lower.as_bytes()[start - 1].is_ascii_whitespace();
+        let boundary_ok = start == 0 || lower.as_bytes()[start - 1].is_ascii_whitespace();
         if !boundary_ok {
             pos = start + pat.len();
             continue;
@@ -399,7 +403,9 @@ fn decode_xml_entities(input: &str) -> String {
                         .ok()
                         .and_then(char::from_u32)
                 }
-                num if num.starts_with('#') => num[1..].parse::<u32>().ok().and_then(char::from_u32),
+                num if num.starts_with('#') => {
+                    num[1..].parse::<u32>().ok().and_then(char::from_u32)
+                }
                 _ => None,
             };
             if let Some(ch) = decoded {
@@ -468,7 +474,10 @@ mod tests {
         assert_eq!(doc.title, "Rust & Systems News");
         assert_eq!(doc.links.len(), 2);
         assert_eq!(doc.links[0].href.as_str(), "https://systems.example.org/");
-        assert_eq!(doc.links[1].href.as_str(), "https://systems.example.org/tui");
+        assert_eq!(
+            doc.links[1].href.as_str(),
+            "https://systems.example.org/tui"
+        );
         let summary = doc.debug_summary();
         assert!(summary.contains("Building a Fast <TUI> Browser"));
         assert!(summary.contains("Zero-JS terminal browsing in Rust."));
@@ -488,6 +497,9 @@ mod tests {
         let atom_base = Url::parse("https://kernel.example.org/feed.atom").unwrap();
         let adoc = parse_feed(atom, Some(&atom_base));
         assert_eq!(adoc.title, "Kernel Releases");
-        assert_eq!(adoc.links[1].href.as_str(), "https://kernel.example.org/releases/7.0");
+        assert_eq!(
+            adoc.links[1].href.as_str(),
+            "https://kernel.example.org/releases/7.0"
+        );
     }
 }

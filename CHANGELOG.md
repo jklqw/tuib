@@ -2,6 +2,13 @@
 
 All notable milestones of `tui-browser`, organized by incremental development phase.
 
+## [1.0.1] — Build, Clippy & Formatting Polish
+- Derived `PartialEq, Eq` on `BookmarkStore` and `GlobalHistoryStore` so `Command` compiles cleanly.
+- Fixed `E0503` borrow-checker conflicts in `AppState::cycle_link` and `Message::OutlineJump`.
+- Added `url` under `[dev-dependencies]` in `browser-widgets` and fixed `Buffer` capture in `HelpModal`/`PickerModal` tests.
+- Resolved all `cargo clippy --workspace --all-targets -- -D warnings` lints (`unnecessary_sort_by`, `collapsible_if`, `unused_assignments`, `too_many_arguments`, `dead_code`, and `0.min(max_y)`).
+- Applied full `cargo fmt --all` formatting across all three workspace crates.
+
 ## [1.0.0] — Phase 8 (Final Release)
 - **RSS 2.0 & Atom Feed Reader (`browser-core::feed`):** Automatic detection and native rendering of RSS/Atom XML feeds with clickable entry links, timestamps, CDATA/entity decoding, and summaries (zero new dependencies).
 - **Offline View Source (`v`):** Instant reversible toggle between rendered HTML/XML and sanitized raw source (`Block::CodeBlock`).

@@ -174,9 +174,7 @@ impl CookieJar {
                     }
                     "expires" => {
                         // RFC 6265: Max-Age takes precedence over Expires.
-                        if !max_age_set
-                            && let Some(ts) = parse_http_date_unix(val)
-                        {
+                        if !max_age_set && let Some(ts) = parse_http_date_unix(val) {
                             if ts <= now_unix {
                                 delete_now = true;
                             }
@@ -248,7 +246,7 @@ impl CookieJar {
         }
 
         // RFC 6265: longer paths appear earlier.
-        matched.sort_by(|a, b| b.path.len().cmp(&a.path.len()));
+        matched.sort_by_key(|a| std::cmp::Reverse(a.path.len()));
         let joined = matched
             .iter()
             .map(|c| format!("{}={}", c.name, c.value))
@@ -341,7 +339,10 @@ impl CookieJar {
                 name: unescape_field(cols[6]),
                 value: unescape_field(cols[7]),
             };
-            if !cookie.name.is_empty() && !cookie.domain.is_empty() && jar.cookies.len() < jar.max_cookies {
+            if !cookie.name.is_empty()
+                && !cookie.domain.is_empty()
+                && jar.cookies.len() < jar.max_cookies
+            {
                 jar.cookies.push(cookie);
             }
         }

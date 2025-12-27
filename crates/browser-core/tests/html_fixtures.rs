@@ -219,7 +219,15 @@ fn survives_deeply_nested_dom_without_stack_overflow() {
     }
     html.push_str("</body></html>");
 
-    let doc = parse_html_with_options(&html, None, ParseOptions { max_depth: 64, max_blocks: 500, reader_pruning: false });
+    let doc = parse_html_with_options(
+        &html,
+        None,
+        ParseOptions {
+            max_depth: 64,
+            max_blocks: 500,
+            reader_pruning: false,
+        },
+    );
     assert_eq!(doc.title, "Untitled");
 }
 
@@ -241,7 +249,10 @@ async fn loads_local_file_url_and_enforces_size_limit() {
     })
     .unwrap();
     let err = tiny_client.load_document(&url).await.unwrap_err();
-    assert!(matches!(err, CoreError::ResponseTooLarge { limit_bytes: 32 }));
+    assert!(matches!(
+        err,
+        CoreError::ResponseTooLarge { limit_bytes: 32 }
+    ));
 }
 
 #[test]
@@ -268,7 +279,6 @@ fn dispatches_plain_text_and_json_responses_cleanly() {
     assert!(matches!(&doc.blocks[0], Block::CodeBlock { lang: Some(l), .. } if l == "json"));
 }
 
-
 #[test]
 fn reader_mode_strips_nav_sidebar_footer_and_preserves_article_reversibly() {
     let url = Url::parse("https://blog.example.org/posts/fast-tui").unwrap();
@@ -279,7 +289,9 @@ fn reader_mode_strips_nav_sidebar_footer_and_preserves_article_reversibly() {
     assert!(full_summary.contains("Copyright 2026 Systems Blog."));
     assert!(full_summary.contains("We use zero cookies"));
 
-    let reader = full.to_reader_mode().expect("HTML document supports reader mode");
+    let reader = full
+        .to_reader_mode()
+        .expect("HTML document supports reader mode");
     assert_eq!(reader.title, "Designing Fast Terminal UIs - Systems Blog");
 
     let reader_summary = reader.debug_summary();
@@ -295,22 +307,32 @@ fn reader_mode_strips_nav_sidebar_footer_and_preserves_article_reversibly() {
     assert_eq!(reader.links[0].href.as_str(), "https://ratatui.rs/");
 
     // Original full document remains untouched (reversible toggle).
-    assert!(full.debug_summary().contains("Buy MegaCloud Enterprise Today!"));
+    assert!(
+        full.debug_summary()
+            .contains("Buy MegaCloud Enterprise Today!")
+    );
 }
-
 
 #[test]
 fn parses_and_serializes_get_and_post_html_forms() {
-    use browser_core::{FormControlKind, FormMethod, build_submission, select_radio, toggle_checkbox};
+    use browser_core::{
+        FormControlKind, FormMethod, build_submission, select_radio, toggle_checkbox,
+    };
 
     let url = Url::parse("https://lite.example.org/index.html").unwrap();
     let mut doc = parse_html(&fixture("forms.html"), Some(&url));
 
     assert_eq!(doc.forms.len(), 2);
     assert_eq!(doc.forms[0].method, FormMethod::Get);
-    assert_eq!(doc.forms[0].action.as_str(), "https://lite.example.org/lite/");
+    assert_eq!(
+        doc.forms[0].action.as_str(),
+        "https://lite.example.org/lite/"
+    );
     assert_eq!(doc.forms[1].method, FormMethod::Post);
-    assert_eq!(doc.forms[1].action.as_str(), "https://lite.example.org/session/login");
+    assert_eq!(
+        doc.forms[1].action.as_str(),
+        "https://lite.example.org/session/login"
+    );
 
     // Edit search box (field 0) and submit GET form
     *doc.form_fields[0].text_value_mut().unwrap() = "rust tui browser".to_string();
@@ -322,7 +344,9 @@ fn parses_and_serializes_get_and_post_html_forms() {
     assert!(get_sub.body.is_none());
 
     // Hidden CSRF field is present in form_fields but not rendered as a Block::FormControl
-    assert!(matches!(doc.form_fields[2].kind, FormControlKind::Hidden { ref value } if value == "abc987"));
+    assert!(
+        matches!(doc.form_fields[2].kind, FormControlKind::Hidden { ref value } if value == "abc987")
+    );
     assert!(
         !doc.blocks
             .iter()
@@ -362,26 +386,25 @@ fn parses_and_serializes_get_and_post_html_forms() {
         .id;
     assert!(doc.form_fields[sel_id].cycle_select(true));
 
-    let submit_id = doc
-        .form_fields
-        .iter()
-        .find(|f| f.name == "go")
-        .unwrap()
-        .id;
+    let submit_id = doc.form_fields.iter().find(|f| f.name == "go").unwrap().id;
     let post_sub = build_submission(&doc.forms[1], &doc.form_fields, Some(submit_id)).unwrap();
     assert_eq!(post_sub.method, FormMethod::Post);
     assert_eq!(
         post_sub.body.as_deref(),
-        Some("csrf=abc987&username=sorena&password=hunter2&remember=1&theme=light&region=eu&go=signin")
+        Some(
+            "csrf=abc987&username=sorena&password=hunter2&remember=1&theme=light&region=eu&go=signin"
+        )
     );
 }
 
-
 #[test]
 fn caps_enormous_documents_and_strips_advanced_terminal_injections() {
-    let mut huge = String::from("<!DOCTYPE html><html><head><title>Spec\x1bP123\x1b\\</title></head><body>");
+    let mut huge =
+        String::from("<!DOCTYPE html><html><head><title>Spec\x1bP123\x1b\\</title></head><body>");
     for i in 0..300 {
-        huge.push_str(&format!("<p>Paragraph {i} \u{202e}spoof \u{009b}31mred</p>"));
+        huge.push_str(&format!(
+            "<p>Paragraph {i} \u{202e}spoof \u{009b}31mred</p>"
+        ));
     }
     huge.push_str("</body></html>");
 

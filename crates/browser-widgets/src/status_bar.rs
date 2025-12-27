@@ -158,7 +158,10 @@ impl Widget for StatusBar<'_> {
                 } else {
                     format!("  [{}/{total} matches]", active.map(|i| i + 1).unwrap_or(1))
                 };
-                spans.push(Span::styled(count_label, Style::default().fg(theme.warning)));
+                spans.push(Span::styled(
+                    count_label,
+                    Style::default().fg(theme.warning),
+                ));
             }
             spans.push(Span::styled(
                 "  (Enter confirm, Esc clear)",
@@ -207,7 +210,10 @@ impl Widget for StatusBar<'_> {
                 if total == 0 {
                     meta.push(format!("0/{q}"));
                 } else {
-                    meta.push(format!("{}/{total} \"{q}\"", active.map(|i| i + 1).unwrap_or(1)));
+                    meta.push(format!(
+                        "{}/{total} \"{q}\"",
+                        active.map(|i| i + 1).unwrap_or(1)
+                    ));
                 }
             }
             meta.push(format!("{} links", self.link_count));

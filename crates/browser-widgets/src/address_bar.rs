@@ -112,7 +112,9 @@ impl<'a> AddressBar<'a> {
 
         let cursor_col = display_width_before_char(self.address, self.cursor_char_idx);
         let scroll = horizontal_input_scroll(cursor_col, avail_w);
-        let rel_x = cursor_col.saturating_sub(scroll).min(avail_w.saturating_sub(1));
+        let rel_x = cursor_col
+            .saturating_sub(scroll)
+            .min(avail_w.saturating_sub(1));
         Some((inner.x + (prefix_w + rel_x) as u16, inner.y))
     }
 
@@ -125,7 +127,11 @@ impl<'a> AddressBar<'a> {
         } else {
             5
         };
-        let star_w = if self.bookmarked && !self.editing { 2 } else { 0 };
+        let star_w = if self.bookmarked && !self.editing {
+            2
+        } else {
+            0
+        };
         nav_w + state_w + star_w
     }
 }
@@ -143,12 +149,16 @@ impl Widget for AddressBar<'_> {
         };
 
         let back_style = if self.can_back {
-            Style::default().fg(theme.accent).add_modifier(Modifier::BOLD)
+            Style::default()
+                .fg(theme.accent)
+                .add_modifier(Modifier::BOLD)
         } else {
             Style::default().fg(theme.muted)
         };
         let fwd_style = if self.can_forward {
-            Style::default().fg(theme.accent).add_modifier(Modifier::BOLD)
+            Style::default()
+                .fg(theme.accent)
+                .add_modifier(Modifier::BOLD)
         } else {
             Style::default().fg(theme.muted)
         };
@@ -200,9 +210,7 @@ impl Widget for AddressBar<'_> {
         }
         spans.push(Span::styled(
             displayed_text,
-            Style::default()
-                .fg(theme.fg)
-                .add_modifier(Modifier::BOLD),
+            Style::default().fg(theme.fg).add_modifier(Modifier::BOLD),
         ));
         let line = Line::from(spans);
 
@@ -272,8 +280,14 @@ mod tests {
     fn hit_tests_back_forward_and_input_regions() {
         let area = Rect::new(0, 1, 60, 3);
         assert_eq!(AddressBar::hit_test(area, 2, 2), Some(AddressBarHit::Back));
-        assert_eq!(AddressBar::hit_test(area, 4, 2), Some(AddressBarHit::Forward));
-        assert_eq!(AddressBar::hit_test(area, 15, 2), Some(AddressBarHit::Input));
+        assert_eq!(
+            AddressBar::hit_test(area, 4, 2),
+            Some(AddressBarHit::Forward)
+        );
+        assert_eq!(
+            AddressBar::hit_test(area, 15, 2),
+            Some(AddressBarHit::Input)
+        );
         assert_eq!(AddressBar::hit_test(area, 15, 0), None);
     }
 }

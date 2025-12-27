@@ -163,9 +163,7 @@ impl Widget for PickerModal<'_> {
             ),
             Span::styled(
                 self.query,
-                Style::default()
-                    .fg(theme.fg)
-                    .add_modifier(Modifier::BOLD),
+                Style::default().fg(theme.fg).add_modifier(Modifier::BOLD),
             ),
         ]);
         Paragraph::new(filter_line).render(sections[0], buf);
@@ -222,7 +220,11 @@ impl Widget for PickerModal<'_> {
                 let title_part = truncate_cols(item.title, title_budget.max(8).min(body_budget));
                 let title_w = UnicodeWidthStr::width(title_part.as_str());
 
-                let sep_str = if body_budget > title_w + 4 { " — " } else { "" };
+                let sep_str = if body_budget > title_w + 4 {
+                    " — "
+                } else {
+                    ""
+                };
                 let sep_w = UnicodeWidthStr::width(sep_str);
                 let url_budget = body_budget.saturating_sub(title_w + sep_w);
                 let url_part = if url_budget > 0 {
@@ -242,9 +244,7 @@ impl Widget for PickerModal<'_> {
                     (s, u, u)
                 } else {
                     (
-                        Style::default()
-                            .fg(theme.fg)
-                            .add_modifier(Modifier::BOLD),
+                        Style::default().fg(theme.fg).add_modifier(Modifier::BOLD),
                         Style::default().fg(theme.link),
                         Style::default().fg(theme.muted),
                     )
@@ -321,9 +321,12 @@ mod tests {
         assert!(modal.cursor_position(area).is_some());
         modal.render(area, &mut buf);
 
-        let all_text: String = (0..24)
-            .flat_map(|y| (0..80).map(move |x| buf.cell((x, y)).unwrap().symbol().to_string()))
-            .collect();
+        let mut all_text = String::new();
+        for y in 0..24 {
+            for x in 0..80 {
+                all_text.push_str(buf.cell((x, y)).unwrap().symbol());
+            }
+        }
         assert!(all_text.contains("History (2)"));
         assert!(all_text.contains("Rust Docs"));
     }

@@ -30,7 +30,10 @@ impl<'a> HelpModal<'a> {
     }
 
     pub fn line_count(extra_count: usize) -> usize {
-        let base = help_sections().iter().map(|(_, rows)| rows.len() + 2).sum::<usize>();
+        let base = help_sections()
+            .iter()
+            .map(|(_, rows)| rows.len() + 2)
+            .sum::<usize>();
         if extra_count > 0 {
             base + extra_count + 2
         } else {
@@ -60,44 +63,86 @@ fn help_sections() -> &'static [(&'static str, &'static [(&'static str, &'static
                 ("Ctrl+d / Ctrl+u", "Scroll half-page down / up"),
                 ("PageDown / Space / PageUp", "Scroll full page down / up"),
                 ("gg / Home, G / End", "Jump to top / bottom of page"),
-                ("h / l, Left / Right, 0", "Pan wide code/tables horizontally; 0 resets"),
-                ("o / Ctrl+l", "Open interactive Address Bar (URL, file, or search)"),
-                ("H / L (Alt+Left / Right)", "Back / Forward in tab history (prefers cache)"),
+                (
+                    "h / l, Left / Right, 0",
+                    "Pan wide code/tables horizontally; 0 resets",
+                ),
+                (
+                    "o / Ctrl+l",
+                    "Open interactive Address Bar (URL, file, or search)",
+                ),
+                (
+                    "H / L (Alt+Left / Right)",
+                    "Back / Forward in tab history (prefers cache)",
+                ),
                 ("r", "Reload current page (ETag / Last-Modified check)"),
             ],
         ),
         (
             "Links & Interactive Forms",
             &[
-                ("Tab / Shift+Tab", "Cycle focused link (URL preview in status bar)"),
+                (
+                    "Tab / Shift+Tab",
+                    "Cycle focused link (URL preview in status bar)",
+                ),
                 ("Enter / gf", "Follow focused link in current tab / new tab"),
                 ("f / F", "Vimium link hints in current tab / new tab"),
                 ("i / Ctrl+n / Ctrl+p", "Focus & cycle HTML form controls"),
-                ("Enter (on form control)", "Edit text/password, toggle check/radio, or submit"),
+                (
+                    "Enter (on form control)",
+                    "Edit text/password, toggle check/radio, or submit",
+                ),
                 ("Left / Right (on Select)", "Cycle dropdown select options"),
             ],
         ),
         (
             "Tabs, Outline, Search & Reader",
             &[
-                ("t / x (Ctrl+w) / u", "New tab / close tab / reopen closed tab"),
-                ("gt / ] and gT / [", "Switch next / previous tab (Alt+1..9 direct)"),
+                (
+                    "t / x (Ctrl+w) / u",
+                    "New tab / close tab / reopen closed tab",
+                ),
+                (
+                    "gt / ] and gT / [",
+                    "Switch next / previous tab (Alt+1..9 direct)",
+                ),
                 ("b / Ctrl+o (go)", "Toggle / focus Heading Outline Pane"),
-                ("/ and n / N", "Live in-page search and next / previous match"),
-                ("R / v", "Toggle reversible Reader Mode / View Source (HTML/XML)"),
+                (
+                    "/ and n / N",
+                    "Live in-page search and next / previous match",
+                ),
+                (
+                    "R / v",
+                    "Toggle reversible Reader Mode / View Source (HTML/XML)",
+                ),
             ],
         ),
         (
             "Bookmarks, History, Themes & System",
             &[
                 ("m", "Toggle bookmark on current page (★ in address bar)"),
-                ("B / gh (Ctrl+h)", "Open fuzzy-filter Bookmarks / Global History modal"),
+                (
+                    "B / gh (Ctrl+h)",
+                    "Open fuzzy-filter Bookmarks / Global History modal",
+                ),
                 ("T", "Cycle color theme preset (default / dark / light)"),
                 ("gc / gC", "Clear LRU HTTP cache / clear session cookies"),
-                ("S / gs / D", "Export Markdown / Plain Text / Download link or page"),
-                ("Mouse click / wheel", "Click tabs, [< >], outline, links; scroll wheel"),
-                ("y / Y / O (gx)", "Copy page URL / copy focused link / open externally"),
-                ("? / Esc / q (Ctrl+c)", "Toggle help / clear focus / quit cleanly"),
+                (
+                    "S / gs / D",
+                    "Export Markdown / Plain Text / Download link or page",
+                ),
+                (
+                    "Mouse click / wheel",
+                    "Click tabs, [< >], outline, links; scroll wheel",
+                ),
+                (
+                    "y / Y / O (gx)",
+                    "Copy page URL / copy focused link / open externally",
+                ),
+                (
+                    "? / Esc / q (Ctrl+c)",
+                    "Toggle help / clear focus / quit cleanly",
+                ),
             ],
         ),
     ]
@@ -171,9 +216,7 @@ impl Widget for HelpModal<'_> {
             lines.push(Line::default());
         }
 
-        let max_scroll = lines
-            .len()
-            .saturating_sub(sections[0].height as usize);
+        let max_scroll = lines.len().saturating_sub(sections[0].height as usize);
         let clamped_scroll = self.scroll.min(max_scroll) as u16;
 
         Paragraph::new(lines)
@@ -204,9 +247,12 @@ mod tests {
             .extra_bindings(&[("Q", "Custom quit override")])
             .render(area, &mut buf);
 
-        let all_text: String = (0..24)
-            .flat_map(|y| (0..80).map(move |x| buf.cell((x, y)).unwrap().symbol().to_string()))
-            .collect();
+        let mut all_text = String::new();
+        for y in 0..24 {
+            for x in 0..80 {
+                all_text.push_str(buf.cell((x, y)).unwrap().symbol());
+            }
+        }
         assert!(all_text.contains("Keybindings & Help"));
         assert!(all_text.contains("Navigation & Scrolling"));
     }

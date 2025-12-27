@@ -28,7 +28,7 @@ pub struct GlobalHistoryEntry {
 
 /// Persistent bookmark store serialized as newline-delimited JSON (JSONL)
 /// with restrictive `0600` Unix file permissions.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BookmarkStore {
     items: Vec<Bookmark>,
 }
@@ -146,7 +146,7 @@ impl BookmarkStore {
 }
 
 /// Bounded, persistent global browsing history serialized as JSONL (`0600` permissions).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GlobalHistoryStore {
     entries: Vec<GlobalHistoryEntry>,
     max_entries: usize,
@@ -285,7 +285,7 @@ impl GlobalHistoryStore {
         }
         store
             .entries
-            .sort_by(|a, b| b.visited_at_unix.cmp(&a.visited_at_unix));
+            .sort_by_key(|a| std::cmp::Reverse(a.visited_at_unix));
         if store.entries.len() > store.max_entries {
             store.entries.truncate(store.max_entries);
         }

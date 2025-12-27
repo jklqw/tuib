@@ -89,11 +89,7 @@ impl ContentType {
             Some("application/rss+xml") | Some("application/atom+xml") => ContentType::Feed,
             Some("application/json") => ContentType::Json,
             Some(m) if m.ends_with("+json") => ContentType::Json,
-            Some(m)
-                if m == "application/xml"
-                    || m == "text/xml"
-                    || m.ends_with("+xml") =>
-            {
+            Some(m) if m == "application/xml" || m == "text/xml" || m.ends_with("+xml") => {
                 let sample_text = String::from_utf8_lossy(&sample[..sample.len().min(1024)]);
                 if looks_like_feed(&sample_text) {
                     ContentType::Feed
@@ -110,11 +106,7 @@ impl ContentType {
     }
 
     pub fn from_file_extension(url: &Url, sample: &[u8]) -> Self {
-        let ext = url
-            .path()
-            .rsplit('.')
-            .next()
-            .map(str::to_ascii_lowercase);
+        let ext = url.path().rsplit('.').next().map(str::to_ascii_lowercase);
 
         match ext.as_deref() {
             Some("html") | Some("htm") | Some("xhtml") => ContentType::Html,
@@ -265,11 +257,7 @@ fn sniff_html_meta_charset(bytes: &[u8]) -> Option<&str> {
     };
 
     let label = rest[..end].trim();
-    if label.is_empty() {
-        None
-    } else {
-        Some(label)
-    }
+    if label.is_empty() { None } else { Some(label) }
 }
 
 fn extract_cache_headers(headers: &reqwest::header::HeaderMap) -> CacheResponseHeaders {
@@ -333,10 +321,7 @@ impl HttpClient {
     }
 
     pub fn cache_stats(&self) -> CacheStats {
-        self.cache
-            .lock()
-            .map(|c| c.stats())
-            .unwrap_or_default()
+        self.cache.lock().map(|c| c.stats()).unwrap_or_default()
     }
 
     pub fn clear_cache(&self) -> usize {

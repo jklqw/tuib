@@ -22,11 +22,11 @@ pub use document::{
     Anchor, Block, Document, Heading, InlineSpan, Link, SpanStyle, normalize_target,
 };
 pub use error::CoreError;
-pub use feed::{looks_like_feed, parse_feed};
 pub use export::{
     ExportFormat, export_document, safe_download_filename, sanitize_filename, to_markdown,
     to_plain_text, unique_output_path, write_export_file,
 };
+pub use feed::{looks_like_feed, parse_feed};
 pub use forms::{
     Form, FormControlKind, FormField, FormMethod, FormSubmission, SelectOption, build_submission,
     encode_form_pairs, select_radio, toggle_checkbox,

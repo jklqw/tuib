@@ -288,7 +288,13 @@ impl LayoutCache {
         width: u16,
         document: &Document,
     ) -> &DocumentLayout {
-        self.get_or_update_with_theme(doc_version, width, self.theme_version, document, &Theme::default())
+        self.get_or_update_with_theme(
+            doc_version,
+            width,
+            self.theme_version,
+            document,
+            &Theme::default(),
+        )
     }
 
     pub fn get_or_update_with_theme(
@@ -417,11 +423,16 @@ impl<'t> LayoutBuilder<'t> {
 
                 for (idx, item) in items.iter().enumerate() {
                     let marker = if *ordered {
-                        format!("  {:>width$}. ", idx + 1, width = max_marker_width.saturating_sub(4))
+                        format!(
+                            "  {:>width$}. ",
+                            idx + 1,
+                            width = max_marker_width.saturating_sub(4)
+                        )
                     } else {
                         "  • ".to_string()
                     };
-                    let styled = styled_pieces(item, Style::default().fg(self.theme.fg), self.theme);
+                    let styled =
+                        styled_pieces(item, Style::default().fg(self.theme.fg), self.theme);
                     self.wrap_pieces(
                         &styled,
                         Prefix {
@@ -545,7 +556,11 @@ impl<'t> LayoutBuilder<'t> {
                     let pad = box_w.saturating_sub(UnicodeWidthStr::width(shown.as_str()));
                     line.push_span(VirtualSpan::new(shown, box_style, None));
                     if pad > 0 {
-                        line.push_span(VirtualSpan::new("_".repeat(pad), Style::default().fg(self.theme.border), None));
+                        line.push_span(VirtualSpan::new(
+                            "_".repeat(pad),
+                            Style::default().fg(self.theme.border),
+                            None,
+                        ));
                     }
                 }
                 line.push_span(VirtualSpan::new(" ]", accent_style, None));
@@ -569,7 +584,11 @@ impl<'t> LayoutBuilder<'t> {
                     let pad = box_w.saturating_sub(mask_len);
                     line.push_span(VirtualSpan::new(masked, box_style, None));
                     if pad > 0 {
-                        line.push_span(VirtualSpan::new("_".repeat(pad), Style::default().fg(self.theme.border), None));
+                        line.push_span(VirtualSpan::new(
+                            "_".repeat(pad),
+                            Style::default().fg(self.theme.border),
+                            None,
+                        ));
                     }
                 }
                 line.push_span(VirtualSpan::new(" ]", accent_style, None));
@@ -591,7 +610,11 @@ impl<'t> LayoutBuilder<'t> {
                     .get(*selected)
                     .map(|o| o.label.as_str())
                     .unwrap_or("(none)");
-                line.push_span(VirtualSpan::new(format!("< {current} >"), accent_style, None));
+                line.push_span(VirtualSpan::new(
+                    format!("< {current} >"),
+                    accent_style,
+                    None,
+                ));
             }
             FormControlKind::Submit { label, .. } => {
                 line.push_span(VirtualSpan::new(
@@ -724,7 +747,9 @@ impl<'t> LayoutBuilder<'t> {
                             base
                         }
                     })
-                    .unwrap_or_else(|| resolve_span_style(span, Style::default().fg(self.theme.fg), self.theme));
+                    .unwrap_or_else(|| {
+                        resolve_span_style(span, Style::default().fg(self.theme.fg), self.theme)
+                    });
 
                 let remaining = col_width.saturating_sub(used);
                 let span_w = UnicodeWidthStr::width(span.text.as_str());
@@ -798,7 +823,11 @@ impl<'t> LayoutBuilder<'t> {
                         .add_modifier(Modifier::BOLD),
                     link_id: None,
                 }];
-                pieces.extend(styled_pieces(cell, Style::default().fg(self.theme.fg), self.theme));
+                pieces.extend(styled_pieces(
+                    cell,
+                    Style::default().fg(self.theme.fg),
+                    self.theme,
+                ));
 
                 self.wrap_pieces(
                     &pieces,
@@ -838,7 +867,12 @@ impl<'t> LayoutBuilder<'t> {
         });
     }
 
-    fn wrap_pieces(&mut self, pieces: &[StyledPiece<'_>], first_prefix: Prefix<'_>, cont_prefix: Prefix<'_>) {
+    fn wrap_pieces(
+        &mut self,
+        pieces: &[StyledPiece<'_>],
+        first_prefix: Prefix<'_>,
+        cont_prefix: Prefix<'_>,
+    ) {
         if pieces.is_empty() {
             return;
         }
@@ -846,7 +880,11 @@ impl<'t> LayoutBuilder<'t> {
         let mut row_idx = self.lines.len();
         let mut current = VirtualLine::empty();
         if !first_prefix.text.is_empty() {
-            current.push_span(VirtualSpan::new(first_prefix.text, first_prefix.style, None));
+            current.push_span(VirtualSpan::new(
+                first_prefix.text,
+                first_prefix.style,
+                None,
+            ));
         }
         let mut line_has_content = false;
 
@@ -870,7 +908,11 @@ impl<'t> LayoutBuilder<'t> {
                     row_idx = self.lines.len();
                     current = VirtualLine::empty();
                     if !cont_prefix.text.is_empty() {
-                        current.push_span(VirtualSpan::new(cont_prefix.text, cont_prefix.style, None));
+                        current.push_span(VirtualSpan::new(
+                            cont_prefix.text,
+                            cont_prefix.style,
+                            None,
+                        ));
                     }
                     line_has_content = false;
                 }
@@ -925,9 +967,12 @@ impl<'t> LayoutBuilder<'t> {
                     row_idx = self.lines.len();
                     current = VirtualLine::empty();
                     if !cont_prefix.text.is_empty() {
-                        current.push_span(VirtualSpan::new(cont_prefix.text, cont_prefix.style, None));
+                        current.push_span(VirtualSpan::new(
+                            cont_prefix.text,
+                            cont_prefix.style,
+                            None,
+                        ));
                     }
-                    line_has_content = false;
                 }
 
                 chunk.push(ch);
@@ -1045,9 +1090,7 @@ fn resolve_span_style(span: &InlineSpan, base: Style, theme: &Theme) -> Style {
         style = style.fg(theme.code);
     }
     if span.link_id.is_some() {
-        style = style
-            .fg(theme.link)
-            .add_modifier(Modifier::UNDERLINED);
+        style = style.fg(theme.link).add_modifier(Modifier::UNDERLINED);
     }
     style
 }
@@ -1136,7 +1179,10 @@ mod tests {
                 line.plain_text(),
                 line.width
             );
-            assert_eq!(line.width, UnicodeWidthStr::width(line.plain_text().as_str()));
+            assert_eq!(
+                line.width,
+                UnicodeWidthStr::width(line.plain_text().as_str())
+            );
         }
     }
 
@@ -1291,7 +1337,12 @@ mod tests {
 
         let layout = DocumentLayout::compute(&doc, 24);
         assert!(layout.max_scroll_x(24) > 0);
-        assert!(layout.lines.iter().any(|l| l.scrollable_x && l.plain_text().contains(long_code)));
+        assert!(
+            layout
+                .lines
+                .iter()
+                .any(|l| l.scrollable_x && l.plain_text().contains(long_code))
+        );
     }
 
     #[test]
@@ -1341,7 +1392,10 @@ mod tests {
 
         let layout = DocumentLayout::compute(&doc, 60);
         let rendered = layout.dump_text();
-        assert!(!rendered.contains("supersecret"), "password leaked in layout!");
+        assert!(
+            !rendered.contains("supersecret"),
+            "password leaked in layout!"
+        );
         assert!(rendered.contains("•••••••••••"));
         assert_eq!(layout.row_for_field(0), Some(0));
     }
@@ -1355,10 +1409,7 @@ mod tests {
             url: None,
             title: "HitTest".to_string(),
             blocks: vec![
-                Block::Paragraph(vec![
-                    InlineSpan::plain("Go "),
-                    InlineSpan::link("Home", 0),
-                ]),
+                Block::Paragraph(vec![InlineSpan::plain("Go "), InlineSpan::link("Home", 0)]),
                 Block::FormControl { field_id: 0 },
             ],
             links: vec![Link {
@@ -1395,7 +1446,11 @@ mod tests {
 
         let field_row = layout.row_for_field(0).unwrap();
         assert_eq!(layout.field_at_row(field_row), Some(0));
-        let link_span = layout.lines[0].spans.iter().find(|s| s.link_id == Some(0)).unwrap();
+        let link_span = layout.lines[0]
+            .spans
+            .iter()
+            .find(|s| s.link_id == Some(0))
+            .unwrap();
         assert_eq!(link_span.style.fg, Some(light.link));
     }
 }

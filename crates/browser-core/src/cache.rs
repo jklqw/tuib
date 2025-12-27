@@ -397,7 +397,12 @@ mod tests {
             etag: Some("\"etag-42\"".to_string()),
             last_modified: None,
         };
-        cache.store_at(&doc_url, &sample_response(&doc_url, b"<h1>Guide</h1>"), &headers, now);
+        cache.store_at(
+            &doc_url,
+            &sample_response(&doc_url, b"<h1>Guide</h1>"),
+            &headers,
+            now,
+        );
 
         // Fragment stripped: lookup without fragment hits cache
         let bare = Url::parse("https://docs.example/guide").unwrap();
@@ -416,7 +421,11 @@ mod tests {
 
         // PreferCache (Back/Forward) still serves cached response immediately
         assert!(matches!(
-            cache.lookup_at(&bare, CachePolicy::PreferCache, now + Duration::from_secs(45)),
+            cache.lookup_at(
+                &bare,
+                CachePolicy::PreferCache,
+                now + Duration::from_secs(45)
+            ),
             CacheLookup::Fresh(_)
         ));
 
@@ -453,8 +462,17 @@ mod tests {
         cache.store_at(&u3, &sample_response(&u3, &[b'c'; 30]), &hdrs, now);
 
         assert_eq!(cache.stats().entries, 2);
-        assert!(matches!(cache.lookup_at(&u2, CachePolicy::Default, now), CacheLookup::Miss));
-        assert!(matches!(cache.lookup_at(&u1, CachePolicy::Default, now), CacheLookup::Fresh(_)));
-        assert!(matches!(cache.lookup_at(&u3, CachePolicy::Default, now), CacheLookup::Fresh(_)));
+        assert!(matches!(
+            cache.lookup_at(&u2, CachePolicy::Default, now),
+            CacheLookup::Miss
+        ));
+        assert!(matches!(
+            cache.lookup_at(&u1, CachePolicy::Default, now),
+            CacheLookup::Fresh(_)
+        ));
+        assert!(matches!(
+            cache.lookup_at(&u3, CachePolicy::Default, now),
+            CacheLookup::Fresh(_)
+        ));
     }
 }

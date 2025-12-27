@@ -367,9 +367,18 @@ impl Document {
     /// Built-in `about:about` index page linking to internal browser pages.
     pub fn about_index() -> Self {
         let targets = [
-            ("about:start", "Start Page — quick search, demo links & controls"),
-            ("about:bookmarks", "Bookmarks — saved bookmarks as clickable links"),
-            ("about:history", "Global History — recent visits with hit counts"),
+            (
+                "about:start",
+                "Start Page — quick search, demo links & controls",
+            ),
+            (
+                "about:bookmarks",
+                "Bookmarks — saved bookmarks as clickable links",
+            ),
+            (
+                "about:history",
+                "Global History — recent visits with hit counts",
+            ),
         ];
         let mut links = Vec::new();
         let mut items = Vec::new();
@@ -494,7 +503,10 @@ impl Document {
         }
         let mut blocks = vec![Block::Heading {
             level: 1,
-            spans: vec![InlineSpan::plain(format!("Global History ({})", entries.len()))],
+            spans: vec![InlineSpan::plain(format!(
+                "Global History ({})",
+                entries.len()
+            ))],
             fragment: Some("top".to_string()),
         }];
         if items.is_empty() {
@@ -679,9 +691,7 @@ impl Document {
                 Block::CodeBlock { lang, content } => {
                     let lang_label = lang.as_deref().unwrap_or("plain");
                     let lines = content.lines().count();
-                    out.push_str(&format!(
-                        "  [{idx}] CODE ({lang_label}, {lines} lines)\n"
-                    ));
+                    out.push_str(&format!("  [{idx}] CODE ({lang_label}, {lines} lines)\n"));
                 }
                 Block::Table { headers, rows } => {
                     out.push_str(&format!(
@@ -719,10 +729,7 @@ impl Document {
         if !self.links.is_empty() {
             out.push_str("\n== Links ==\n");
             for link in &self.links {
-                out.push_str(&format!(
-                    "  [{}] {} -> {}\n",
-                    link.id, link.text, link.href
-                ));
+                out.push_str(&format!("  [{}] {} -> {}\n", link.id, link.text, link.href));
             }
         }
 
@@ -780,8 +787,8 @@ pub fn normalize_target(raw: &str) -> Result<Url, CoreError> {
 
     if !trimmed.contains(char::is_whitespace) && trimmed.contains('.') {
         let with_scheme = format!("https://{trimmed}");
-        let url = Url::parse(&with_scheme)
-            .map_err(|_| CoreError::InvalidUrl(trimmed.to_string()))?;
+        let url =
+            Url::parse(&with_scheme).map_err(|_| CoreError::InvalidUrl(trimmed.to_string()))?;
         if url.host_str().is_some() {
             return Ok(url);
         }

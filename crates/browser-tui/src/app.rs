@@ -1,7 +1,7 @@
 use browser_core::{
-    BookmarkStore, CachePolicy, DEFAULT_SEARCH_ENGINE_TEMPLATE, Document, ExportFormat,
-    FormControlKind, FormSubmission, GlobalHistoryStore, SessionSnapshot, build_submission,
-    is_same_document_url, resolve_address_input, select_radio, toggle_checkbox,
+    BookmarkStore, CachePolicy, Document, ExportFormat, FormControlKind, FormSubmission,
+    GlobalHistoryStore, SessionSnapshot, build_submission, is_same_document_url,
+    resolve_address_input, select_radio, toggle_checkbox,
 };
 use browser_widgets::{
     AddressBar, AddressBarHit, DocumentView, HelpModal, HintMatch, LinkHint, OutlinePane,
@@ -87,12 +87,20 @@ impl Mode {
                 FocusTarget::Outline => "OUTLINE",
             },
             Mode::AddressInput => "ADDRESS",
-            Mode::LinkHints { open_in_new_tab: false } => "HINTS",
-            Mode::LinkHints { open_in_new_tab: true } => "HINTS+TAB",
+            Mode::LinkHints {
+                open_in_new_tab: false,
+            } => "HINTS",
+            Mode::LinkHints {
+                open_in_new_tab: true,
+            } => "HINTS+TAB",
             Mode::SearchInput => "SEARCH",
             Mode::FormInput { .. } => "FORM EDIT",
-            Mode::Picker { kind: PickerKind::Bookmarks } => "BOOKMARKS",
-            Mode::Picker { kind: PickerKind::History } => "HISTORY",
+            Mode::Picker {
+                kind: PickerKind::Bookmarks,
+            } => "BOOKMARKS",
+            Mode::Picker {
+                kind: PickerKind::History,
+            } => "HISTORY",
             Mode::Help { .. } => "HELP",
         }
     }
@@ -260,7 +268,9 @@ pub enum Message {
     FollowFocusedLink,
     OpenFocusedLinkInNewTab,
     ClearFocusOrSearch,
-    EnterLinkHints { open_in_new_tab: bool },
+    EnterLinkHints {
+        open_in_new_tab: bool,
+    },
     HintChar(char),
     HintBackspace,
     CancelMode,
@@ -290,7 +300,9 @@ pub enum Message {
     OutlineUp,
     OutlineTop,
     OutlineBottom,
-    OutlineJump { return_focus: bool },
+    OutlineJump {
+        return_focus: bool,
+    },
     // In-page Search
     StartSearch,
     SearchChar(char),
@@ -303,7 +315,9 @@ pub enum Message {
     FocusNextField,
     FocusPrevField,
     ActivateFocusedField,
-    FormCycleSelect { forward: bool },
+    FormCycleSelect {
+        forward: bool,
+    },
     FormEditChar(char),
     FormEditBackspace,
     FormEditClear,
@@ -318,17 +332,31 @@ pub enum Message {
     PickerDown,
     PickerUp,
     PickerSwitchKind,
-    PickerSelect { open_in_new_tab: bool },
+    PickerSelect {
+        open_in_new_tab: bool,
+    },
     PickerDeleteSelected,
     PickerClose,
     // Export, Download & Mouse (Phase 7)
     ExportMarkdown,
     ExportPlainText,
     DownloadTarget,
-    MouseClick { col: u16, row: u16 },
-    MouseMiddleClick { col: u16, row: u16 },
-    MouseScrollUp { col: u16, row: u16 },
-    MouseScrollDown { col: u16, row: u16 },
+    MouseClick {
+        col: u16,
+        row: u16,
+    },
+    MouseMiddleClick {
+        col: u16,
+        row: u16,
+    },
+    MouseScrollUp {
+        col: u16,
+        row: u16,
+    },
+    MouseScrollDown {
+        col: u16,
+        row: u16,
+    },
     // Help & Theme (Phase 6)
     OpenHelp,
     HelpScrollDown(usize),
@@ -397,44 +425,15 @@ pub struct AppState {
 }
 
 impl AppState {
+    #[cfg(test)]
     pub fn new(terminal_width: u16, terminal_height: u16) -> Self {
-        Self::with_search_engine(
-            terminal_width,
-            terminal_height,
-            DEFAULT_SEARCH_ENGINE_TEMPLATE.to_string(),
-        )
-    }
-
-    pub fn with_search_engine(
-        terminal_width: u16,
-        terminal_height: u16,
-        search_engine_template: String,
-    ) -> Self {
-        Self::with_storage(
-            terminal_width,
-            terminal_height,
-            search_engine_template,
-            BookmarkStore::new(),
-            GlobalHistoryStore::default(),
-            true,
-        )
-    }
-
-    pub fn with_storage(
-        terminal_width: u16,
-        terminal_height: u16,
-        search_engine_template: String,
-        bookmarks: BookmarkStore,
-        global_history: GlobalHistoryStore,
-        record_global_history: bool,
-    ) -> Self {
         Self::with_runtime(
             terminal_width,
             terminal_height,
-            search_engine_template,
-            bookmarks,
-            global_history,
-            record_global_history,
+            browser_core::DEFAULT_SEARCH_ENGINE_TEMPLATE.to_string(),
+            BookmarkStore::new(),
+            GlobalHistoryStore::default(),
+            true,
             ThemePreset::Default,
             Theme::default(),
             ResolvedKeybindings::default(),
@@ -518,7 +517,8 @@ impl AppState {
             let tab_id = if idx == 0 {
                 self.tabs.active().id
             } else {
-                self.tabs.open_new_tab(self.viewport_width, self.theme_version, &self.theme, false)
+                self.tabs
+                    .open_new_tab(self.viewport_width, self.theme_version, &self.theme, false)
             };
 
             if let Some(tab) = self.tabs.find_by_id_mut(tab_id) {
@@ -541,7 +541,12 @@ impl AppState {
         }
 
         let target_idx = snap.active_tab.min(self.tabs.len().saturating_sub(1));
-        let _ = self.tabs.switch_to(target_idx, self.viewport_width, self.theme_version, &self.theme);
+        let _ = self.tabs.switch_to(
+            target_idx,
+            self.viewport_width,
+            self.theme_version,
+            &self.theme,
+        );
 
         let count = self.tabs.len();
         self.status_message = format!("Restored session ({count} tabs)");
@@ -601,11 +606,8 @@ impl AppState {
 
     fn refresh_viewport_dimensions(&mut self) {
         let visible_outline = self.outline_visible();
-        let (w, h) = compute_viewport_inner(
-            self.terminal_width,
-            self.terminal_height,
-            visible_outline,
-        );
+        let (w, h) =
+            compute_viewport_inner(self.terminal_width, self.terminal_height, visible_outline);
         self.viewport_width = w;
         self.viewport_height = h;
         let tv = self.theme_version;
@@ -626,14 +628,20 @@ impl AppState {
         let h = self.viewport_height;
         let tv = self.theme_version;
         let theme = &self.theme;
-        self.tabs.active_mut().ensure_layout_with_theme(w, tv, theme).max_scroll_y(h)
+        self.tabs
+            .active_mut()
+            .ensure_layout_with_theme(w, tv, theme)
+            .max_scroll_y(h)
     }
 
     fn max_scroll_x(&mut self) -> usize {
         let w = self.viewport_width;
         let tv = self.theme_version;
         let theme = &self.theme;
-        self.tabs.active_mut().ensure_layout_with_theme(w, tv, theme).max_scroll_x(w)
+        self.tabs
+            .active_mut()
+            .ensure_layout_with_theme(w, tv, theme)
+            .max_scroll_x(w)
     }
 
     fn half_page(&self) -> usize {
@@ -789,7 +797,10 @@ impl AppState {
             Some(cur) if forward => (cur + 1) % total,
             Some(cur) => (cur + total - 1) % total,
             None => {
-                let visible = tab.ensure_layout_with_theme(vw, tv, theme).visible_links(tab.scroll_y, vh);
+                let scroll_y = tab.scroll_y;
+                let visible = tab
+                    .ensure_layout_with_theme(vw, tv, theme)
+                    .visible_links(scroll_y, vh);
                 if forward {
                     visible.first().map(|l| l.link_id).unwrap_or(0)
                 } else {
@@ -813,7 +824,9 @@ impl AppState {
             .clone();
 
         if open_in_new_tab {
-            let new_tab_id = self.tabs.open_new_tab(self.viewport_width, self.theme_version, &self.theme, true);
+            let new_tab_id =
+                self.tabs
+                    .open_new_tab(self.viewport_width, self.theme_version, &self.theme, true);
             self.focus = FocusTarget::Document;
             self.navigate_tab_to_url(new_tab_id, href, true, None, CachePolicy::Default)
         } else {
@@ -879,7 +892,8 @@ impl AppState {
             let doc = self.tabs.active().active_document();
             let field = doc.form_fields.get(field_id)?;
             let form = doc.forms.get(field.form_id)?.clone();
-            let submitter = matches!(field.kind, FormControlKind::Submit { .. }).then_some(field_id);
+            let submitter =
+                matches!(field.kind, FormControlKind::Submit { .. }).then_some(field_id);
             (form, doc.form_fields.clone(), submitter)
         };
 
@@ -892,7 +906,13 @@ impl AppState {
         };
 
         if matches!(submission.method, browser_core::FormMethod::Get) {
-            return self.navigate_tab_to_url(tab_id, submission.url, true, None, CachePolicy::Default);
+            return self.navigate_tab_to_url(
+                tab_id,
+                submission.url,
+                true,
+                None,
+                CachePolicy::Default,
+            );
         }
 
         // POST submission
@@ -1238,7 +1258,9 @@ fn map_outline_key(state: &AppState, key: KeyEvent) -> Message {
         KeyCode::Home => Message::OutlineTop,
         KeyCode::Char('G') | KeyCode::End => Message::OutlineBottom,
         KeyCode::Enter => Message::OutlineJump { return_focus: true },
-        KeyCode::Char(' ') => Message::OutlineJump { return_focus: false },
+        KeyCode::Char(' ') => Message::OutlineJump {
+            return_focus: false,
+        },
         KeyCode::Char('b') => Message::ToggleOutline,
         KeyCode::Char('B') => Message::OpenPicker(PickerKind::Bookmarks),
         KeyCode::Char('m') => Message::ToggleBookmark,
@@ -1557,13 +1579,21 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
         }
         // ==================== Tabs ====================
         Message::NewTab => {
-            let _ = state.tabs.open_new_tab(state.viewport_width, state.theme_version, &state.theme, true);
+            let _ = state.tabs.open_new_tab(
+                state.viewport_width,
+                state.theme_version,
+                &state.theme,
+                true,
+            );
             state.focus = FocusTarget::Document;
             state.status_message = format!("Opened tab {}", state.tabs.len());
             None
         }
         Message::CloseTab => {
-            let (closed_id, closed_tab) = state.tabs.close_active(state.viewport_width, state.theme_version, &state.theme);
+            let (closed_id, closed_tab) =
+                state
+                    .tabs
+                    .close_active(state.viewport_width, state.theme_version, &state.theme);
             state.focus = FocusTarget::Document;
             state.status_message = if closed_tab {
                 format!("Closed tab ({} open, press u to reopen)", state.tabs.len())
@@ -1577,7 +1607,12 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
                 state.status_message = "No closed tabs to reopen".to_string();
                 return None;
             };
-            let new_id = state.tabs.open_new_tab(state.viewport_width, state.theme_version, &state.theme, true);
+            let new_id = state.tabs.open_new_tab(
+                state.viewport_width,
+                state.theme_version,
+                &state.theme,
+                true,
+            );
             state.focus = FocusTarget::Document;
             if let Some(tab) = state.tabs.find_by_id_mut(new_id) {
                 tab.reader_mode = closed.reader_mode;
@@ -1589,14 +1624,23 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
                     focused_link: None,
                     fragment: None,
                 };
-                state.navigate_tab_to_url(new_id, url, true, Some(restore), CachePolicy::PreferCache)
+                state.navigate_tab_to_url(
+                    new_id,
+                    url,
+                    true,
+                    Some(restore),
+                    CachePolicy::PreferCache,
+                )
             } else {
                 state.status_message = format!("Reopened '{}'", closed.title);
                 None
             }
         }
         Message::NextTab => {
-            if state.tabs.switch_next(state.viewport_width, state.theme_version, &state.theme) {
+            if state
+                .tabs
+                .switch_next(state.viewport_width, state.theme_version, &state.theme)
+            {
                 state.focus = FocusTarget::Document;
                 state.status_message = format!(
                     "Tab {}/{}: {}",
@@ -1608,7 +1652,10 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
             None
         }
         Message::PrevTab => {
-            if state.tabs.switch_prev(state.viewport_width, state.theme_version, &state.theme) {
+            if state
+                .tabs
+                .switch_prev(state.viewport_width, state.theme_version, &state.theme)
+            {
                 state.focus = FocusTarget::Document;
                 state.status_message = format!(
                     "Tab {}/{}: {}",
@@ -1620,7 +1667,12 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
             None
         }
         Message::SelectTab(index) => {
-            if state.tabs.switch_to(index, state.viewport_width, state.theme_version, &state.theme) {
+            if state.tabs.switch_to(
+                index,
+                state.viewport_width,
+                state.theme_version,
+                &state.theme,
+            ) {
                 state.focus = FocusTarget::Document;
                 state.status_message = format!(
                     "Tab {}/{}: {}",
@@ -1634,8 +1686,9 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
         // ==================== Outline Pane ====================
         Message::ToggleOutline => {
             if state.terminal_width < MIN_WIDTH_FOR_OUTLINE {
-                state.status_message =
-                    format!("Terminal too narrow for Outline Pane (min {MIN_WIDTH_FOR_OUTLINE} cols)");
+                state.status_message = format!(
+                    "Terminal too narrow for Outline Pane (min {MIN_WIDTH_FOR_OUTLINE} cols)"
+                );
                 return None;
             }
             state.outline_open = !state.outline_open;
@@ -1707,9 +1760,10 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
             let tv = state.theme_version;
             let theme = &state.theme;
             let tab = state.tabs.active_mut();
+            let selected = tab.outline_selected;
             let layout = tab.ensure_layout_with_theme(vw, tv, theme);
             let max_y = layout.max_scroll_y(vh);
-            if let Some(heading) = layout.headings.get(tab.outline_selected).cloned() {
+            if let Some(heading) = layout.headings.get(selected).cloned() {
                 tab.scroll_y = heading.row.min(max_y);
                 state.status_message = format!("Jumped to H{}: {}", heading.level, heading.text);
                 if return_focus {
@@ -1823,7 +1877,8 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
                     let tv = state.theme_version;
                     let theme = &state.theme;
                     let tab = state.tabs.active_mut();
-                    let changed = toggle_checkbox(&mut tab.active_document_mut().form_fields, field_id);
+                    let changed =
+                        toggle_checkbox(&mut tab.active_document_mut().form_fields, field_id);
                     if changed {
                         tab.invalidate_layout(vw, tv, theme);
                         state.status_message = "Toggled checkbox".to_string();
@@ -1834,7 +1889,8 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
                     let tv = state.theme_version;
                     let theme = &state.theme;
                     let tab = state.tabs.active_mut();
-                    let changed = select_radio(&mut tab.active_document_mut().form_fields, field_id);
+                    let changed =
+                        select_radio(&mut tab.active_document_mut().form_fields, field_id);
                     if changed {
                         tab.invalidate_layout(vw, tv, theme);
                         state.status_message = "Selected radio option".to_string();
@@ -1935,7 +1991,8 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
         }
         Message::FormEditExit => {
             state.mode = Mode::Normal;
-            state.status_message = "Finished editing field (Ctrl+n next, Enter on Submit)".to_string();
+            state.status_message =
+                "Finished editing field (Ctrl+n next, Enter on Submit)".to_string();
             None
         }
         Message::FormEditSubmit => {
@@ -2031,7 +2088,12 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
                 return None;
             };
             if open_in_new_tab {
-                let new_tab_id = state.tabs.open_new_tab(state.viewport_width, state.theme_version, &state.theme, true);
+                let new_tab_id = state.tabs.open_new_tab(
+                    state.viewport_width,
+                    state.theme_version,
+                    &state.theme,
+                    true,
+                );
                 state.focus = FocusTarget::Document;
                 state.navigate_tab_to_url(new_tab_id, url, true, None, CachePolicy::Default)
             } else {
@@ -2165,8 +2227,13 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
                             })
                             .collect(),
                     };
-                    PickerModal::new(kind.label(), &state.picker.query, &items, state.picker.selected)
-                        .item_at_row(frame_area, col, row)
+                    PickerModal::new(
+                        kind.label(),
+                        &state.picker.query,
+                        &items,
+                        state.picker.selected,
+                    )
+                    .item_at_row(frame_area, col, row)
                 };
                 if let Some(idx) = hit_idx {
                     state.picker.selected = idx;
@@ -2249,7 +2316,10 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
                         .then_some(tab.scroll_x)
                         .unwrap_or(0);
                     let abs_col = rel_col.saturating_add(skip_x);
-                    (layout.link_at(abs_row, abs_col), layout.field_at_row(abs_row))
+                    (
+                        layout.link_at(abs_row, abs_col),
+                        layout.field_at_row(abs_row),
+                    )
                 };
 
                 if let Some(link_id) = hit_link {
@@ -2278,8 +2348,12 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
                     .tab_at_column(tab_area, col, row)
             };
             if let Some(idx) = clicked_tab
-                && let Some((closed_id, closed_tab)) =
-                    state.tabs.close_tab_at(idx, state.viewport_width, state.theme_version, &state.theme)
+                && let Some((closed_id, closed_tab)) = state.tabs.close_tab_at(
+                    idx,
+                    state.viewport_width,
+                    state.theme_version,
+                    &state.theme,
+                )
             {
                 state.status_message = if closed_tab {
                     format!("Closed tab ({} open, press u to reopen)", state.tabs.len())
@@ -2353,7 +2427,10 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
             let w = state.viewport_width;
             let tv = state.theme_version;
             let theme = &state.theme;
-            let _ = state.tabs.active_mut().ensure_layout_with_theme(w, tv, theme);
+            let _ = state
+                .tabs
+                .active_mut()
+                .ensure_layout_with_theme(w, tv, theme);
             let msg = format!("Theme switched to '{}'", state.theme.name);
             state.status_message = msg.clone();
             state.push_toast(msg, ToastLevel::Info);
@@ -2365,9 +2442,14 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
             let vh = state.viewport_height;
             let tv = state.theme_version;
             let theme = &state.theme;
-            match state.tabs.active_mut().toggle_reader_mode(vw, vh, tv, theme) {
+            match state
+                .tabs
+                .active_mut()
+                .toggle_reader_mode(vw, vh, tv, theme)
+            {
                 Ok(true) => {
-                    state.status_message = "Reader Mode ON (press R to return to full DOM)".to_string();
+                    state.status_message =
+                        "Reader Mode ON (press R to return to full DOM)".to_string();
                 }
                 Ok(false) => {
                     state.status_message = "Reader Mode OFF (full DOM restored)".to_string();
@@ -2383,7 +2465,11 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
             let vh = state.viewport_height;
             let tv = state.theme_version;
             let theme = &state.theme;
-            match state.tabs.active_mut().toggle_source_view(vw, vh, tv, theme) {
+            match state
+                .tabs
+                .active_mut()
+                .toggle_source_view(vw, vh, tv, theme)
+            {
                 Ok(true) => {
                     state.status_message = "View Source ON (press v to return)".to_string();
                 }
@@ -2412,7 +2498,13 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
                 focused_link: entry.focused_link,
                 fragment: None,
             };
-            state.navigate_tab_to_url(tab_id, entry.url, false, Some(restore), CachePolicy::PreferCache)
+            state.navigate_tab_to_url(
+                tab_id,
+                entry.url,
+                false,
+                Some(restore),
+                CachePolicy::PreferCache,
+            )
         }
         Message::HistoryForward => {
             let tab_id = state.tabs.active().id;
@@ -2428,7 +2520,13 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
                 focused_link: entry.focused_link,
                 fragment: None,
             };
-            state.navigate_tab_to_url(tab_id, entry.url, false, Some(restore), CachePolicy::PreferCache)
+            state.navigate_tab_to_url(
+                tab_id,
+                entry.url,
+                false,
+                Some(restore),
+                CachePolicy::PreferCache,
+            )
         }
         Message::CopyCurrentUrl => Some(Command::CopyToClipboard {
             text: state.tabs.active().address.clone(),
@@ -2495,7 +2593,13 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
             if trimmed.to_ascii_lowercase().starts_with("about:")
                 && let Ok(about_url) = Url::parse(trimmed)
             {
-                return state.navigate_tab_to_url(tab_id, about_url, true, None, CachePolicy::Default);
+                return state.navigate_tab_to_url(
+                    tab_id,
+                    about_url,
+                    true,
+                    None,
+                    CachePolicy::Default,
+                );
             }
             match resolve_address_input(&raw, &state.search_engine_template) {
                 Ok(url) => state.navigate_tab_to_url(tab_id, url, true, None, CachePolicy::Default),
@@ -2506,7 +2610,12 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
                     let tab = state.tabs.active_mut();
                     tab.address = raw.clone();
                     tab.loading = false;
-                    tab.set_full_document(Document::error_page(&raw, &err.to_string()), vw, tv, theme);
+                    tab.set_full_document(
+                        Document::error_page(&raw, &err.to_string()),
+                        vw,
+                        tv,
+                        theme,
+                    );
                     state.status_message = err.to_string();
                     None
                 }
@@ -2806,9 +2915,14 @@ pub fn view(frame: &mut Frame, state: &AppState) {
             PickerKind::History => "No matching global history entries",
         };
 
-        let modal = PickerModal::new(kind.label(), &state.picker.query, &items, state.picker.selected)
-            .empty_hint(empty_hint)
-            .theme(&state.theme);
+        let modal = PickerModal::new(
+            kind.label(),
+            &state.picker.query,
+            &items,
+            state.picker.selected,
+        )
+        .empty_hint(empty_hint)
+        .theme(&state.theme);
         if let Some((cx, cy)) = modal.cursor_position(frame.area()) {
             frame.set_cursor_position((cx, cy));
         }
@@ -2838,7 +2952,9 @@ pub fn view(frame: &mut Frame, state: &AppState) {
 
 #[cfg(test)]
 mod tests {
-    use browser_core::{Anchor, Block, InlineSpan, Link, parse_html};
+    use browser_core::{
+        Anchor, Block, DEFAULT_SEARCH_ENGINE_TEMPLATE, InlineSpan, Link, parse_html,
+    };
 
     use super::*;
 
@@ -2858,8 +2974,11 @@ mod tests {
         assert_eq!(state.tabs.active_index(), 11);
 
         // Load a page in tab 12, close it, then reopen it via `u`.
-        let cmd = update(&mut state, Message::Navigate("https://tab12.example/".into()))
-            .expect("expected fetch");
+        let cmd = update(
+            &mut state,
+            Message::Navigate("https://tab12.example/".into()),
+        )
+        .expect("expected fetch");
         assert!(matches!(cmd, Command::Fetch { .. }));
 
         let abort_cmd = update(&mut state, Message::CloseTab);
@@ -3422,7 +3541,9 @@ mod tests {
         assert!(!state.tabs.active().source_mode);
 
         // Built-in about:bookmarks and about:about navigate offline without spawning fetches
-        state.bookmarks.add_or_update("https://rust-lang.org/", "Rust");
+        state
+            .bookmarks
+            .add_or_update("https://rust-lang.org/", "Rust");
         assert!(update(&mut state, Message::Navigate("about:bookmarks".into())).is_none());
         assert_eq!(state.tabs.active().title(), "Bookmarks");
         assert_eq!(state.tabs.active().active_document().links.len(), 1);

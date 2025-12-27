@@ -143,8 +143,13 @@ impl Tab {
         } else {
             &self.full_document
         };
-        self.layout_cache
-            .get_or_update_with_theme(self.doc_version, viewport_width, theme_version, doc, theme)
+        self.layout_cache.get_or_update_with_theme(
+            self.doc_version,
+            viewport_width,
+            theme_version,
+            doc,
+            theme,
+        )
     }
 
     pub fn current_layout(&self) -> &DocumentLayout {
@@ -259,10 +264,8 @@ impl Tab {
         self.focused_link = None;
         self.focused_field = None;
         self.outline_selected = 0;
-        let max_y = self
-            .ensure_layout_with_theme(viewport_width, theme_version, theme)
-            .max_scroll_y(viewport_height);
-        self.scroll_y = 0.min(max_y);
+        let _ = self.ensure_layout_with_theme(viewport_width, theme_version, theme);
+        self.scroll_y = 0;
         self.scroll_x = 0;
         self.recompute_search(false);
         Ok(true)
@@ -270,7 +273,10 @@ impl Tab {
 
     pub fn focused_link_href(&self) -> Option<&str> {
         let id = self.focused_link?;
-        self.active_document().links.get(id).map(|l| l.href.as_str())
+        self.active_document()
+            .links
+            .get(id)
+            .map(|l| l.href.as_str())
     }
 
     pub fn save_current_history_view(&mut self) {
@@ -339,6 +345,11 @@ impl TabManager {
         self.tabs.len()
     }
 
+    #[allow(dead_code)]
+    pub fn is_empty(&self) -> bool {
+        self.tabs.is_empty()
+    }
+
     pub fn active_index(&self) -> usize {
         self.active
     }
@@ -404,11 +415,8 @@ impl TabManager {
             self.tabs[self.active].compact_background_caches();
         }
         self.active = index;
-        let _ = self.tabs[self.active].ensure_layout_with_theme(
-            viewport_width,
-            theme_version,
-            theme,
-        );
+        let _ =
+            self.tabs[self.active].ensure_layout_with_theme(viewport_width, theme_version, theme);
         true
     }
 
@@ -465,11 +473,8 @@ impl TabManager {
         if self.active >= self.tabs.len() {
             self.active = self.tabs.len() - 1;
         }
-        let _ = self.tabs[self.active].ensure_layout_with_theme(
-            viewport_width,
-            theme_version,
-            theme,
-        );
+        let _ =
+            self.tabs[self.active].ensure_layout_with_theme(viewport_width, theme_version, theme);
         (removed_id, true)
     }
 

@@ -66,10 +66,7 @@ pub fn resolve_address_input(raw: &str, search_template: &str) -> Result<Url, Co
 }
 
 fn looks_like_bare_domain(input: &str) -> bool {
-    let host_part = input
-        .split(['/', '?', '#'])
-        .next()
-        .unwrap_or("");
+    let host_part = input.split(['/', '?', '#']).next().unwrap_or("");
     let host_only = host_part.split(':').next().unwrap_or("");
     if host_only.is_empty() || host_only.starts_with('.') || host_only.ends_with('.') {
         return false;
@@ -172,8 +169,7 @@ impl History {
     }
 
     pub fn can_go_forward(&self) -> bool {
-        self.cursor
-            .is_some_and(|idx| idx + 1 < self.entries.len())
+        self.cursor.is_some_and(|idx| idx + 1 < self.entries.len())
     }
 
     /// Saves the current page's scroll offsets, focused link, and title in place.

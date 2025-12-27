@@ -212,7 +212,10 @@ pub fn render_default_config_toml() -> String {
 
 impl AppConfig {
     /// Resolves the [`ThemePreset`] and full role-based [`Theme`], reporting any invalid color strings.
-    pub fn resolve_theme(&self, cli_preset_override: Option<&str>) -> (ThemePreset, Theme, Vec<String>) {
+    pub fn resolve_theme(
+        &self,
+        cli_preset_override: Option<&str>,
+    ) -> (ThemePreset, Theme, Vec<String>) {
         let mut warnings = Vec::new();
         let requested_preset = cli_preset_override.or(self.theme.preset.as_deref());
         let preset = match requested_preset {
@@ -244,9 +247,21 @@ impl AppConfig {
         apply("muted", self.theme.muted.as_deref(), &mut theme.muted);
         apply("accent", self.theme.accent.as_deref(), &mut theme.accent);
         apply("link", self.theme.link.as_deref(), &mut theme.link);
-        apply("heading_1", self.theme.heading_1.as_deref(), &mut theme.heading_1);
-        apply("heading_2", self.theme.heading_2.as_deref(), &mut theme.heading_2);
-        apply("heading_3", self.theme.heading_3.as_deref(), &mut theme.heading_3);
+        apply(
+            "heading_1",
+            self.theme.heading_1.as_deref(),
+            &mut theme.heading_1,
+        );
+        apply(
+            "heading_2",
+            self.theme.heading_2.as_deref(),
+            &mut theme.heading_2,
+        );
+        apply(
+            "heading_3",
+            self.theme.heading_3.as_deref(),
+            &mut theme.heading_3,
+        );
         apply("code", self.theme.code.as_deref(), &mut theme.code);
         apply("border", self.theme.border.as_deref(), &mut theme.border);
         apply(
@@ -265,8 +280,16 @@ impl AppConfig {
         let mut seen = HashSet::new();
 
         let entries: &[(&str, Option<&str>, BindableAction)] = &[
-            ("quit", self.keybindings.quit.as_deref(), BindableAction::Quit),
-            ("reload", self.keybindings.reload.as_deref(), BindableAction::Reload),
+            (
+                "quit",
+                self.keybindings.quit.as_deref(),
+                BindableAction::Quit,
+            ),
+            (
+                "reload",
+                self.keybindings.reload.as_deref(),
+                BindableAction::Reload,
+            ),
             (
                 "open_address",
                 self.keybindings.open_address.as_deref(),
@@ -282,7 +305,11 @@ impl AppConfig {
                 self.keybindings.toggle_reader.as_deref(),
                 BindableAction::ToggleReaderMode,
             ),
-            ("new_tab", self.keybindings.new_tab.as_deref(), BindableAction::NewTab),
+            (
+                "new_tab",
+                self.keybindings.new_tab.as_deref(),
+                BindableAction::NewTab,
+            ),
             (
                 "close_tab",
                 self.keybindings.close_tab.as_deref(),
@@ -308,11 +335,31 @@ impl AppConfig {
                 self.keybindings.cycle_theme.as_deref(),
                 BindableAction::CycleTheme,
             ),
-            ("help", self.keybindings.help.as_deref(), BindableAction::OpenHelp),
-            ("export_markdown", self.keybindings.export_markdown.as_deref(), BindableAction::ExportMarkdown),
-            ("export_text", self.keybindings.export_text.as_deref(), BindableAction::ExportPlainText),
-            ("download", self.keybindings.download.as_deref(), BindableAction::DownloadTarget),
-            ("view_source", self.keybindings.view_source.as_deref(), BindableAction::ToggleViewSource),
+            (
+                "help",
+                self.keybindings.help.as_deref(),
+                BindableAction::OpenHelp,
+            ),
+            (
+                "export_markdown",
+                self.keybindings.export_markdown.as_deref(),
+                BindableAction::ExportMarkdown,
+            ),
+            (
+                "export_text",
+                self.keybindings.export_text.as_deref(),
+                BindableAction::ExportPlainText,
+            ),
+            (
+                "download",
+                self.keybindings.download.as_deref(),
+                BindableAction::DownloadTarget,
+            ),
+            (
+                "view_source",
+                self.keybindings.view_source.as_deref(),
+                BindableAction::ToggleViewSource,
+            ),
         ];
 
         for (name, opt, action) in entries {

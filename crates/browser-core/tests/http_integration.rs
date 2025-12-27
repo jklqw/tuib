@@ -206,7 +206,12 @@ async fn end_to_end_http_cookies_cache_304_forms_feeds_downloads_and_caps() {
     let sub = build_submission(&form, &fields, None).unwrap();
     let post_res = client.submit_form(&sub).await.unwrap();
     assert_eq!(post_res.document.title, "Submitted");
-    assert!(post_res.document.debug_summary().contains("msg=hello+world"));
+    assert!(
+        post_res
+            .document
+            .debug_summary()
+            .contains("msg=hello+world")
+    );
 
     // 4. Atom feed auto-detection & rendering
     let feed_doc = client
@@ -232,13 +237,19 @@ async fn end_to_end_http_cookies_cache_304_forms_feeds_downloads_and_caps() {
         .load_document(&base.join("huge").unwrap())
         .await
         .unwrap_err();
-    assert!(matches!(huge_err, CoreError::ResponseTooLarge { limit_bytes: 1024 }));
+    assert!(matches!(
+        huge_err,
+        CoreError::ResponseTooLarge { limit_bytes: 1024 }
+    ));
 
     let not_found_err = client
         .load_document(&base.join("missing").unwrap())
         .await
         .unwrap_err();
-    assert!(matches!(not_found_err, CoreError::HttpStatus { status: 404, .. }));
+    assert!(matches!(
+        not_found_err,
+        CoreError::HttpStatus { status: 404, .. }
+    ));
 
     // Local RSS fixture file loads cleanly via file:// URL too
     let rss_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))

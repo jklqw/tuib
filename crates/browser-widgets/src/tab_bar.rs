@@ -238,7 +238,9 @@ mod tests {
         assert_eq!(bar.tab_at_column(area, 11, 0), Some(1));
         assert_eq!(bar.tab_at_column(area, 2, 1), None);
 
-        let titles: Vec<String> = (1..=15).map(|i| format!("Document Title Number {i}")).collect();
+        let titles: Vec<String> = (1..=15)
+            .map(|i| format!("Document Title Number {i}"))
+            .collect();
         let many: Vec<TabItem<'_>> = titles
             .iter()
             .enumerate()

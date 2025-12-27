@@ -3,7 +3,10 @@ use url::Url;
 
 use crate::{
     document::Document,
-    html::{DEFAULT_MAX_BLOCKS, DEFAULT_MAX_DOM_DEPTH, ParseOptions, parse_html, parse_subtree, should_skip_element},
+    html::{
+        DEFAULT_MAX_BLOCKS, DEFAULT_MAX_DOM_DEPTH, ParseOptions, parse_html, parse_subtree,
+        should_skip_element,
+    },
 };
 
 const NEGATIVE_TOKENS: &[&str] = &[
@@ -34,16 +37,7 @@ const NEGATIVE_TOKENS: &[&str] = &[
 ];
 
 const POSITIVE_TOKENS: &[&str] = &[
-    "article",
-    "content",
-    "main",
-    "post",
-    "entry",
-    "story",
-    "prose",
-    "markdown",
-    "body",
-    "reader",
+    "article", "content", "main", "post", "entry", "story", "prose", "markdown", "body", "reader",
     "text",
 ];
 
@@ -87,7 +81,10 @@ pub(crate) fn is_reader_clutter_element(el: ElementRef<'_>) -> bool {
     let val = el.value();
     let tag = val.name().to_ascii_lowercase();
 
-    if matches!(tag.as_str(), "nav" | "aside" | "footer" | "menu" | "form" | "button") {
+    if matches!(
+        tag.as_str(),
+        "nav" | "aside" | "footer" | "menu" | "form" | "button"
+    ) {
         return true;
     }
 
@@ -102,7 +99,10 @@ pub(crate) fn is_reader_clutter_element(el: ElementRef<'_>) -> bool {
     }
 
     // Check id / class tokens for obvious boilerplate chrome (avoid matching prose roots).
-    if matches!(tag.as_str(), "div" | "section" | "header" | "ul" | "ol" | "p") {
+    if matches!(
+        tag.as_str(),
+        "div" | "section" | "header" | "ul" | "ol" | "p"
+    ) {
         let attrs = combined_id_class(el);
         let has_negative = NEGATIVE_TOKENS.iter().any(|tok| attrs.contains(tok));
         let has_positive = POSITIVE_TOKENS.iter().any(|tok| attrs.contains(tok));

@@ -159,9 +159,7 @@ impl Widget for OutlinePane<'_> {
                     .fg(theme.accent)
                     .add_modifier(Modifier::BOLD)
             } else if is_active_section {
-                Style::default()
-                    .fg(theme.fg)
-                    .add_modifier(Modifier::BOLD)
+                Style::default().fg(theme.fg).add_modifier(Modifier::BOLD)
             } else {
                 match heading.level {
                     1 => Style::default().fg(theme.heading_1),

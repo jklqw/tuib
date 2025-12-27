@@ -81,10 +81,7 @@ pub fn first_match_from_row(matches: &[SearchMatch], from_row: usize) -> Option<
     if matches.is_empty() {
         return None;
     }
-    matches
-        .iter()
-        .position(|m| m.row >= from_row)
-        .or(Some(0))
+    matches.iter().position(|m| m.row >= from_row).or(Some(0))
 }
 
 #[cfg(test)]

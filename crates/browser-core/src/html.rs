@@ -456,9 +456,7 @@ impl DomWalker {
                 self.flush_paragraph();
                 self.record_anchor(el, self.blocks.len());
                 let (lang, raw) = extract_code_block(el);
-                let content = sanitize_terminal_text(&raw)
-                    .trim_matches('\n')
-                    .to_string();
+                let content = sanitize_terminal_text(&raw).trim_matches('\n').to_string();
                 if !content.is_empty() {
                     self.blocks.push(Block::CodeBlock { lang, content });
                 }
@@ -527,16 +525,13 @@ impl DomWalker {
                 let name = sanitize_inline_text(el.value().attr("name").unwrap_or(""))
                     .trim()
                     .to_string();
-                let placeholder =
-                    collapse_inline_whitespace(&sanitize_inline_text(el.value().attr("placeholder").unwrap_or("")));
+                let placeholder = collapse_inline_whitespace(&sanitize_inline_text(
+                    el.value().attr("placeholder").unwrap_or(""),
+                ));
                 let raw: String = el.text().collect();
                 let value = collapse_inline_whitespace(&sanitize_inline_text(&raw));
                 let label = self.resolve_field_label(el, &name);
-                self.register_form_field(
-                    name,
-                    label,
-                    FormControlKind::Text { value, placeholder },
-                );
+                self.register_form_field(name, label, FormControlKind::Text { value, placeholder });
             }
             "select" => {
                 let name = sanitize_inline_text(el.value().attr("name").unwrap_or(""))
@@ -718,11 +713,7 @@ impl DomWalker {
             _ => {
                 // text, search, email, url, tel, number, etc.
                 let label = self.resolve_field_label(el, &name);
-                self.register_form_field(
-                    name,
-                    label,
-                    FormControlKind::Text { value, placeholder },
-                );
+                self.register_form_field(name, label, FormControlKind::Text { value, placeholder });
             }
         }
     }
@@ -1133,11 +1124,7 @@ pub(crate) fn should_skip_element(el: ElementRef<'_>) -> bool {
     false
 }
 
-fn collect_link_text_from_block<'a>(
-    block: &'a Block,
-    link_id: usize,
-    out: &mut Vec<&'a str>,
-) {
+fn collect_link_text_from_block<'a>(block: &'a Block, link_id: usize, out: &mut Vec<&'a str>) {
     match block {
         Block::Heading { spans, .. } | Block::Paragraph(spans) | Block::Quote(spans) => {
             for s in spans {

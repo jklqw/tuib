@@ -174,29 +174,11 @@ impl Widget for DocumentView<'_> {
         }
 
         if !self.search_matches.is_empty() {
-            render_search_highlights(
-                inner,
-                buf,
-                self.layout,
-                self.scroll_y,
-                self.scroll_x,
-                self.search_matches,
-                self.active_search_match,
-                theme,
-            );
+            self.render_search_highlights(inner, buf, theme);
         }
 
         if !self.hints.is_empty() {
-            render_hint_overlays(
-                inner,
-                buf,
-                self.layout,
-                self.scroll_y,
-                self.scroll_x,
-                self.hints,
-                self.hint_typed,
-                theme,
-            );
+            self.render_hint_overlays(inner, buf, theme);
         }
 
         if total_lines > visible_rows && area.width >= 2 && area.height >= 3 {
@@ -205,133 +187,119 @@ impl Widget for DocumentView<'_> {
     }
 }
 
-fn render_search_highlights(
-    inner: Rect,
-    buf: &mut Buffer,
-    layout: &DocumentLayout,
-    scroll_y: usize,
-    scroll_x: usize,
-    matches: &[SearchMatch],
-    active_match: Option<usize>,
-    theme: &Theme,
-) {
-    let visible_end = scroll_y.saturating_add(inner.height as usize);
-    let inactive_style = Style::default()
-        .fg(theme.hint_fg)
-        .bg(theme.search_bg);
-    let active_style = Style::default()
-        .fg(theme.accent_fg)
-        .bg(theme.search_active_bg)
-        .add_modifier(Modifier::BOLD);
+impl DocumentView<'_> {
+    fn render_search_highlights(&self, inner: Rect, buf: &mut Buffer, theme: &Theme) {
+        let visible_end = self.scroll_y.saturating_add(inner.height as usize);
+        let inactive_style = Style::default().fg(theme.hint_fg).bg(theme.search_bg);
+        let active_style = Style::default()
+            .fg(theme.accent_fg)
+            .bg(theme.search_active_bg)
+            .add_modifier(Modifier::BOLD);
 
-    for (idx, hit) in matches.iter().enumerate() {
-        if hit.row < scroll_y || hit.row >= visible_end {
-            continue;
-        }
-        let skip_x = layout
-            .lines
-            .get(hit.row)
-            .is_some_and(|l| l.scrollable_x)
-            .then_some(scroll_x)
-            .unwrap_or(0);
+        for (idx, hit) in self.search_matches.iter().enumerate() {
+            if hit.row < self.scroll_y || hit.row >= visible_end {
+                continue;
+            }
+            let skip_x = self
+                .layout
+                .lines
+                .get(hit.row)
+                .is_some_and(|l| l.scrollable_x)
+                .then_some(self.scroll_x)
+                .unwrap_or(0);
 
-        let vis_start = hit.col_start.max(skip_x);
-        let vis_end = hit.col_end.min(skip_x.saturating_add(inner.width as usize));
-        if vis_start >= vis_end {
-            continue;
-        }
+            let vis_start = hit.col_start.max(skip_x);
+            let vis_end = hit
+                .col_end
+                .min(skip_x.saturating_add(inner.width as usize));
+            if vis_start >= vis_end {
+                continue;
+            }
 
-        let style = if active_match == Some(idx) {
-            active_style
-        } else {
-            inactive_style
-        };
-        let y = inner.y + (hit.row - scroll_y) as u16;
+            let style = if self.active_search_match == Some(idx) {
+                active_style
+            } else {
+                inactive_style
+            };
+            let y = inner.y + (hit.row - self.scroll_y) as u16;
 
-        for col in vis_start..vis_end {
-            let x = inner.x + (col - skip_x) as u16;
-            if let Some(cell) = buf.cell_mut((x, y)) {
-                cell.set_style(style);
+            for col in vis_start..vis_end {
+                let x = inner.x + (col - skip_x) as u16;
+                if let Some(cell) = buf.cell_mut((x, y)) {
+                    cell.set_style(style);
+                }
             }
         }
     }
-}
 
-fn render_hint_overlays(
-    inner: Rect,
-    buf: &mut Buffer,
-    layout: &DocumentLayout,
-    scroll_y: usize,
-    scroll_x: usize,
-    hints: &[LinkHint],
-    typed: &str,
-    theme: &Theme,
-) {
-    let visible_end = scroll_y.saturating_add(inner.height as usize);
-    let badge_style = Style::default()
-        .fg(theme.hint_fg)
-        .bg(theme.hint_bg)
-        .add_modifier(Modifier::BOLD);
-    let matched_style = Style::default()
-        .fg(theme.muted)
-        .bg(theme.hint_bg)
-        .add_modifier(Modifier::BOLD);
-    let bracket_style = Style::default().fg(theme.hint_fg).bg(theme.hint_bg);
+    fn render_hint_overlays(&self, inner: Rect, buf: &mut Buffer, theme: &Theme) {
+        let visible_end = self.scroll_y.saturating_add(inner.height as usize);
+        let badge_style = Style::default()
+            .fg(theme.hint_fg)
+            .bg(theme.hint_bg)
+            .add_modifier(Modifier::BOLD);
+        let matched_style = Style::default()
+            .fg(theme.muted)
+            .bg(theme.hint_bg)
+            .add_modifier(Modifier::BOLD);
+        let bracket_style = Style::default().fg(theme.hint_fg).bg(theme.hint_bg);
 
-    for hint in hints {
-        if !hint.label.starts_with(typed) {
-            continue;
-        }
-        if hint.row < scroll_y || hint.row >= visible_end {
-            continue;
-        }
-
-        let skip_x = layout
-            .lines
-            .get(hint.row)
-            .is_some_and(|l| l.scrollable_x)
-            .then_some(scroll_x)
-            .unwrap_or(0);
-
-        if hint.col < skip_x {
-            continue;
-        }
-        let rel_col = hint.col - skip_x;
-        let badge_len = hint.label.len() + 2;
-        let max_start = (inner.width as usize).saturating_sub(badge_len);
-        let draw_col = rel_col.min(max_start);
-
-        let y = inner.y + (hint.row - scroll_y) as u16;
-        let base_x = inner.x + draw_col as u16;
-
-        let mut cursor_x = base_x;
-        if cursor_x < inner.x + inner.width
-            && let Some(cell) = buf.cell_mut((cursor_x, y))
-        {
-            cell.set_symbol("[").set_style(bracket_style);
-        }
-        cursor_x = cursor_x.saturating_add(1);
-
-        for (i, ch) in hint.label.chars().enumerate() {
-            if cursor_x >= inner.x + inner.width {
-                break;
+        for hint in self.hints {
+            if !hint.label.starts_with(self.hint_typed) {
+                continue;
             }
-            let style = if i < typed.len() {
-                matched_style
-            } else {
-                badge_style
-            };
-            if let Some(cell) = buf.cell_mut((cursor_x, y)) {
-                let mut s = [0u8; 4];
-                cell.set_symbol(ch.encode_utf8(&mut s)).set_style(style);
+            if hint.row < self.scroll_y || hint.row >= visible_end {
+                continue;
+            }
+
+            let skip_x = self
+                .layout
+                .lines
+                .get(hint.row)
+                .is_some_and(|l| l.scrollable_x)
+                .then_some(self.scroll_x)
+                .unwrap_or(0);
+
+            if hint.col < skip_x {
+                continue;
+            }
+            let rel_col = hint.col - skip_x;
+            let badge_len = hint.label.len() + 2;
+            let max_start = (inner.width as usize).saturating_sub(badge_len);
+            let draw_col = rel_col.min(max_start);
+
+            let y = inner.y + (hint.row - self.scroll_y) as u16;
+            let base_x = inner.x + draw_col as u16;
+
+            let mut cursor_x = base_x;
+            if cursor_x < inner.x + inner.width
+                && let Some(cell) = buf.cell_mut((cursor_x, y))
+            {
+                cell.set_symbol("[").set_style(bracket_style);
             }
             cursor_x = cursor_x.saturating_add(1);
-        }
 
-        if cursor_x < inner.x + inner.width
-            && let Some(cell) = buf.cell_mut((cursor_x, y))
-        {
-            cell.set_symbol("]").set_style(bracket_style);
+            for (i, ch) in hint.label.chars().enumerate() {
+                if cursor_x >= inner.x + inner.width {
+                    break;
+                }
+                let style = if i < self.hint_typed.len() {
+                    matched_style
+                } else {
+                    badge_style
+                };
+                if let Some(cell) = buf.cell_mut((cursor_x, y)) {
+                    let mut s = [0u8; 4];
+                    cell.set_symbol(ch.encode_utf8(&mut s)).set_style(style);
+                }
+                cursor_x = cursor_x.saturating_add(1);
+            }
+
+            if cursor_x < inner.x + inner.width
+                && let Some(cell) = buf.cell_mut((cursor_x, y))
+            {
+                cell.set_symbol("]").set_style(bracket_style);
+            }
         }
     }
 }

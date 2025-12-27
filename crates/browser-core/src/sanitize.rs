@@ -127,14 +127,18 @@ mod tests {
 
     #[test]
     fn strips_c1_csi_dcs_apc_and_st_terminated_osc() {
-        let dirty = "safe \u{009b}2Jtext \x1b]52;c;ZGF0YQ==\x1b\\ok \x1bP+q544e\x1b\\end \x1b_G=1\x1b\\!";
+        let dirty =
+            "safe \u{009b}2Jtext \x1b]52;c;ZGF0YQ==\x1b\\ok \x1bP+q544e\x1b\\end \x1b_G=1\x1b\\!";
         assert_eq!(sanitize_terminal_text(dirty), "safe text ok end !");
     }
 
     #[test]
     fn strips_bidi_spoofing_overrides() {
         let spoofed = "https://safe.example/\u{202e}gnp.exe";
-        assert_eq!(sanitize_inline_text(spoofed), "https://safe.example/gnp.exe");
+        assert_eq!(
+            sanitize_inline_text(spoofed),
+            "https://safe.example/gnp.exe"
+        );
     }
 
     #[test]

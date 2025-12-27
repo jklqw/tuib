@@ -158,7 +158,11 @@ pub fn to_plain_text(doc: &Document) -> String {
                 out.push_str(&text);
                 out.push('\n');
                 let underline = if *level == 1 { '=' } else { '-' };
-                out.push_str(&underline.to_string().repeat(text.chars().count().clamp(4, 72)));
+                out.push_str(
+                    &underline
+                        .to_string()
+                        .repeat(text.chars().count().clamp(4, 72)),
+                );
                 out.push_str("\n\n");
             }
             Block::Paragraph(spans) => {
