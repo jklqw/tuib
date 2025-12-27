@@ -2,6 +2,12 @@
 
 All notable milestones of `tui-browser`, organized by incremental development phase.
 
+## [2.0.7] — Upgrade Dependencies, Restore Document Keybindings & Fix Cross-Platform CI
+- Upgraded workspace `Cargo.toml` to `resolver = "3"`, `reqwest 0.13` (`rustls`), `scraper 0.29`, `dirs 7`, and `toml 1`.
+- Restored custom keybinding override dispatch and document-mode bindings (`?`, `T`, `S`, `D`, `B`, `m`, `gs`, `Ctrl+n`/`p`/`h`) in `crates/browser-tui/src/app.rs`.
+- Lowercased the mock `User-Agent` assertion in `crates/browser-core/tests/http_integration.rs`.
+- Scoped `std::io::Read` inside `#[cfg(unix)]` in `crates/browser-core/src/crypto.rs` for warning-free Windows builds.
+
 ## [2.0.6] — Fix 4 `browser-core` Unit Tests (`http`, `feed`, `sites`)
 - Fixed `sniff_html_meta_charset` in `crates/browser-core/src/http.rs` to scan the first 2 KiB lossily so non-UTF-8 bytes (e.g. Windows-1252 `\xe9`) no longer abort `<meta charset=...>` detection.
 - Fixed `strip_html_tags` in `crates/browser-core/src/feed.rs` so inline tags (`<b>`, `</b>`, `<em>`, etc.) do not insert spurious spaces before punctuation.
