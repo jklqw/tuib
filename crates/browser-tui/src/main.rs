@@ -103,10 +103,12 @@ async fn main() -> ExitCode {
         ..Default::default()
     };
 
+    let data_dir = cli.data_dir.unwrap_or_else(StoragePaths::default_data_dir);
+
     let cdp_config = CdpConfig {
         auto_solve: cli.auto_cdp || cfg.cdp_auto,
         binary: cli.cdp_binary.clone().or(cfg.cdp_binary.clone()),
-        profile_dir: Some(storage_paths.data_dir.join("cdp-profile")),
+        profile_dir: Some(data_dir.join("cdp-profile")),
         headless: !(cli.cdp_visible || cfg.cdp_visible),
         timeout: Duration::from_secs(cfg.cdp_timeout_secs.max(5)),
         solver_url: cli.solver_url.clone().or(cfg.challenge_solver_url.clone()),
@@ -162,7 +164,6 @@ async fn main() -> ExitCode {
         warn!(warning = %w, "configuration warning");
     }
 
-    let data_dir = cli.data_dir.unwrap_or_else(StoragePaths::default_data_dir);
     let download_dir = cli
         .download_dir
         .or(cfg.download_dir)
@@ -635,7 +636,7 @@ fn spawn_command(
             url,
             visible,
         } => {
-            if let Some(old) = in_flight.remove(&tab_id) {
+            if let Some(old) = inflight.remove(&tab_id) {
                 old.abort();
             }
             let client = client.clone();
@@ -664,7 +665,7 @@ fn spawn_command(
                     }
                 }
             });
-            in_flight.insert(tab_id, handle);
+            inflight.insert(tab_id, handle);
         }
         Command::ApplyVerification {
             tab_id,

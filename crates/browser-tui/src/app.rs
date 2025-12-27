@@ -3835,20 +3835,19 @@ mod tests {
         update(&mut state, v_key);
         assert_eq!(state.mode, Mode::Verify);
 
-        let paste_cmd = update(
-            &mut state,
-            map_key(
-                &state,
-                KeyEvent::new(KeyCode::Char('v'), KeyModifiers::CONTROL),
-            ),
+        let paste_msg = map_key(
+            &state,
+            KeyEvent::new(KeyCode::Char('v'), KeyModifiers::CONTROL),
         );
+        let paste_cmd = update(&mut state, paste_msg);
         assert_eq!(paste_cmd, Some(Command::PasteClipboard));
 
         update(
             &mut state,
             Message::VerifyClipboardLoaded("cf_clearance=tok123".to_string()),
         );
-        let apply_cmd = update(&mut state, map_key(&state, key(KeyCode::Enter)));
+        let enter_msg = map_key(&state, key(KeyCode::Enter));
+        let apply_cmd = update(&mut state, enter_msg);
         assert_eq!(state.mode, Mode::Normal);
         assert!(matches!(
             apply_cmd,

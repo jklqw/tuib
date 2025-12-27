@@ -2,6 +2,10 @@
 
 All notable milestones of `tui-browser`, organized by incremental development phase.
 
+## [1.3.1] — Fix `browser-tui` Build & Test Borrow Errors
+- Moved `data_dir` resolution above `cdp_config` and fixed `in_flight` -> `inflight` in `crates/browser-tui/src/main.rs`.
+- Resolved two `E0502` borrow-checker conflicts in `crates/browser-tui/src/app.rs` verification unit tests.
+
 ## [1.3.0] — Pure-Rust Headless Chromium CDP Verification & Solver Proxy Support
 - **Zero-Dependency Chrome DevTools Protocol Engine (`browser-core::cdp`):** Implemented an RFC 6455 loopback WebSocket client and CDP session manager directly on `tokio::net::TcpStream` (zero new external crates).
 - **Stealth, Zero-`Runtime.enable` Verification:** Launches local Chromium/Chrome/Brave/Edge with `--headless=new` (or visible mode via `--cdp-visible` / `Ctrl+i`) and `--disable-blink-features=AutomationControlled`, keeps a persistent `0700` profile under `$XDG_DATA_HOME/tui-browser/cdp-profile`, scrubs `HeadlessChrome/` UA headers, polls `DOM.getDocument`/`DOM.getOuterHTML` and `Network.getAllCookies` without ever calling `Runtime.enable`, and terminates Chromium cleanly via RAII `ChildGuard`.
