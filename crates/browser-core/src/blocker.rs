@@ -274,7 +274,8 @@ impl SimpleSelectorRule {
 pub fn compile_selector_rules(selectors: &[String]) -> Vec<SimpleSelectorRule> {
     selectors
         .iter()
-        .filter_map(|s| SimpleSelectorRule::parse(s))
+        .map(String::as_str)
+        .filter_map(SimpleSelectorRule::parse)
         .collect()
 }
 

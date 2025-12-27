@@ -237,7 +237,7 @@ mod tests {
             .unwrap();
         assert!(dir.join(&entry.html_filename).exists());
 
-        let reloaded = SavedArchive::load_from_dir(&dir, Some("test-pass")).unwrap();
+        let mut reloaded = SavedArchive::load_from_dir(&dir, Some("test-pass")).unwrap();
         assert_eq!(reloaded.entries.len(), 1);
         let page = reloaded.to_document(&dir);
         assert_eq!(page.title, "Offline Reading Archive");
@@ -246,7 +246,6 @@ mod tests {
 
         assert!(
             reloaded
-                .clone()
                 .remove_entry(&dir, &entry.id, Some("test-pass"))
                 .unwrap()
         );

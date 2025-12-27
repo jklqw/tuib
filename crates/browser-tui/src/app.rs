@@ -2663,10 +2663,10 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
         Message::ToggleBlocker => Some(Command::ToggleBlocker),
         Message::ShowPrivacyStatus => Some(Command::ShowPrivacyStatus),
         Message::ToggleImages => {
-            let tab = state.tabs.active_mut();
+            let tab = state.tabs.active();
             let tab_id = tab.id;
             let request_id = tab.active_request_id;
-            let document = Box::new(tab.document.clone());
+            let document = Box::new(tab.full_document.clone());
             Some(Command::ToggleImages {
                 tab_id,
                 request_id,

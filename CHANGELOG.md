@@ -2,6 +2,11 @@
 
 All notable milestones of `tui-browser`, organized by incremental development phase.
 
+## [2.0.3] — Final `browser-tui` Compile & Clippy Polish
+- Fixed `tab.document` -> `tab.full_document` in `Message::ToggleImages` (`crates/browser-tui/src/app.rs`).
+- Removed redundant `.clone()` in `archive.rs` test, `.peekable()` in `external.rs`, and closure wrapper in `blocker.rs`.
+- Restored `DocumentLayout::dump_text()` doc comment placement in `crates/browser-widgets/src/layout.rs`.
+
 ## [2.0.2] — Fix `Command`/`Message` Duplicate Variants, Clippy & Final `rustfmt` Diffs
 - Moved `ToggleImages`, `SetImageProtocol`, `OpenPipePrompt`, `PipeActivePage`, `SavePageOffline`, and `OpenSavedArchive` from `Command` into `Message` in `crates/browser-tui/src/app.rs` (resolving `E0428`).
 - Fixed `clippy::chunks_exact_to_as_chunks` in `crypto.rs` and `clippy::manual_contains` in `github.rs`.

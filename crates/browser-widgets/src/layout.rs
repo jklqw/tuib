@@ -281,7 +281,6 @@ impl DocumentLayout {
             .collect()
     }
 
-    /// Plain-text representation of all laid-out lines (used by `--dump-layout` and tests).
     /// Finds the first code/math block overlapping the visible viewport, or the closest one
     /// to `scroll_y` when none are currently visible.
     pub fn nearest_yank_block(
@@ -316,6 +315,7 @@ impl DocumentLayout {
             .join("\n")
     }
 
+    /// Plain-text representation of all laid-out lines (used by `--dump-layout` and tests).
     pub fn dump_text(&self) -> String {
         let mut out = String::new();
         for (idx, line) in self.lines.iter().enumerate() {
