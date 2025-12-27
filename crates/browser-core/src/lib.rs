@@ -1,8 +1,10 @@
+pub mod archive;
 pub mod blocker;
 pub mod cache;
 pub mod cdp;
 pub mod challenge;
 pub mod cookies;
+pub mod crypto;
 pub mod document;
 pub mod error;
 pub mod export;
@@ -20,6 +22,7 @@ pub mod session;
 pub mod sites;
 pub mod storage;
 
+pub use archive::{SavedArchive, SavedEntry};
 pub use blocker::{
     DEFAULT_BLOCKED_DOMAINS, DEFAULT_BLOCKED_SELECTORS, PrivacyConfig, SimpleSelectorRule,
     compile_selector_rules,
@@ -38,6 +41,10 @@ pub use challenge::{
     load_netscape_cookies_file, parse_netscape_cookies, parse_verification_input,
 };
 pub use cookies::{CookieJar, SharedCookieJar, StoredCookie};
+pub use crypto::{
+    ENCRYPTED_MAGIC, decrypt_with_passphrase, encrypt_with_passphrase, is_encrypted_blob,
+    read_protected_bytes, write_protected_bytes,
+};
 pub use document::{
     Anchor, Block, Document, Heading, InlineSpan, Link, SpanStyle, normalize_target,
 };

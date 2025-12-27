@@ -12,8 +12,9 @@ use std::{collections::HashMap, io, path::PathBuf, process::ExitCode, time::Dura
 
 use browser_core::{
     BookmarkStore, CacheConfig, CdpConfig, Document, ExportFormat, GlobalHistoryStore, HttpClient,
-    HttpConfig, ImageProtocol, PrivacyConfig, SessionSnapshot, export_document, normalize_target,
-    parse_verification_input, sanitize_filename, unique_output_path, write_export_file,
+    HttpConfig, ImageProtocol, PrivacyConfig, SavedArchive, SessionSnapshot, export_document,
+    normalize_target, parse_verification_input, sanitize_filename, unique_output_path,
+    write_export_file,
 };
 use browser_widgets::{DocumentLayout, Theme, ThemePreset, ToastLevel};
 use clap::Parser;
@@ -33,16 +34,20 @@ struct StoragePaths {
     bookmarks: PathBuf,
     history: PathBuf,
     session: PathBuf,
+    saved_dir: PathBuf,
     downloads: PathBuf,
+    passphrase: Option<String>,
 }
 
 impl StoragePaths {
-    fn new(data_dir: PathBuf, download_dir: PathBuf) -> Self {
+    fn new(data_dir: PathBuf, download_dir: PathBuf, passphrase: Option<String>) -> Self {
         Self {
             bookmarks: data_dir.join("bookmarks.jsonl"),
             history: data_dir.join("history.jsonl"),
             session: data_dir.join("session.json"),
+            saved_dir: data_dir.join("saved"),
             downloads: download_dir,
+            passphrase,
         }
     }
 
@@ -106,6 +111,14 @@ async fn main() -> ExitCode {
     };
 
     let data_dir = cli.data_dir.unwrap_or_else(StoragePaths::default_data_dir);
+    let pass_env_name = cli
+        .passphrase_env
+        .as_deref()
+        .or(cfg.passphrase_env.as_deref())
+        .unwrap_or("TUI_BROWSER_PASSPHRASE");
+    let storage_passphrase = std::env::var(pass_env_name)
+        .ok()
+        .filter(|p| !p.is_empty());
 
     let proxy = cli.proxy.clone().or(cfg.proxy.clone());
     let privacy = PrivacyConfig {
@@ -148,6 +161,7 @@ async fn main() -> ExitCode {
         max_response_bytes: max_bytes,
         cache: cache_config,
         cookie_file: cookie_file.clone(),
+        cookie_passphrase: storage_passphrase.clone(),
         cdp: cdp_config,
         proxy,
         privacy,
@@ -201,7 +215,7 @@ async fn main() -> ExitCode {
         .download_dir
         .or(cfg.download_dir)
         .unwrap_or_else(StoragePaths::default_download_dir);
-    let storage_paths = StoragePaths::new(data_dir, download_dir);
+    let storage_paths = StoragePaths::new(data_dir, download_dir, storage_passphrase);
 
     info!(
         target = ?initial_target,
@@ -348,14 +362,16 @@ async fn run_tui(
     bangs: HashMap<String, String>,
     startup_warnings: Vec<String>,
 ) -> io::Result<()> {
-    let bookmarks = match BookmarkStore::load_from_file(&storage_paths.bookmarks) {
+    let pass = storage_paths.passphrase.as_deref();
+    let bookmarks = match BookmarkStore::load_from_file_encrypted(&storage_paths.bookmarks, pass) {
         Ok(store) => store,
         Err(err) => {
             warn!(error = %err, "failed to load bookmarks; starting empty");
             BookmarkStore::new()
         }
     };
-    let global_history = match GlobalHistoryStore::load_from_file(&storage_paths.history) {
+    let global_history =
+        match GlobalHistoryStore::load_from_file_encrypted(&storage_paths.history, pass) {
         Ok(store) => store,
         Err(err) => {
             warn!(error = %err, "failed to load global history; starting empty");
@@ -388,7 +404,7 @@ async fn run_tui(
 
     let mut restored_any = false;
     if restore_session && !cli_target_explicit {
-        match SessionSnapshot::load_from_file(&storage_paths.session) {
+        match SessionSnapshot::load_from_file_encrypted(&storage_paths.session, pass) {
             Ok(snap) if !snap.tabs.is_empty() => {
                 restored_any = true;
                 for cmd in state.restore_session(snap) {
@@ -490,7 +506,9 @@ async fn run_tui(
 
     if restore_session {
         let snap = state.to_session_snapshot();
-        if let Err(err) = snap.save_to_file(&storage_paths.session) {
+        if let Err(err) = snap
+            .save_to_file_encrypted(&storage_paths.session, storage_paths.passphrase.as_deref())
+        {
             warn!(error = %err, "failed to save session snapshot");
         }
     }
@@ -601,8 +619,9 @@ fn spawn_command(
         }
         Command::PersistBookmarks(store) => {
             let path = storage_paths.bookmarks.clone();
+            let pass = storage_paths.passphrase.clone();
             tokio::task::spawn_blocking(move || {
-                if let Err(err) = store.save_to_file(&path) {
+                if let Err(err) = store.save_to_file_encrypted(&path, pass.as_deref()) {
                     warn!(error = %err, path = %path.display(), "failed to save bookmarks");
                     let _ = tx.send(Event::App(AppEvent::StatusNote(format!(
                         "Bookmark save failed: {err}"
@@ -612,8 +631,9 @@ fn spawn_command(
         }
         Command::PersistHistory(store) => {
             let path = storage_paths.history.clone();
+            let pass = storage_paths.passphrase.clone();
             tokio::task::spawn_blocking(move || {
-                if let Err(err) = store.save_to_file(&path) {
+                if let Err(err) = store.save_to_file_encrypted(&path, pass.as_deref()) {
                     warn!(error = %err, path = %path.display(), "failed to save global history");
                 }
             });
@@ -781,6 +801,67 @@ fn spawn_command(
                 proto.name(),
                 resolved.name()
             ))));
+        }
+        Command::PipeDocument {
+            tab_id,
+            request_id,
+            cmd_line,
+            stdin_text,
+        } => {
+            tokio::task::spawn_blocking(move || {
+                match external::pipe_text_to_command(&cmd_line, &stdin_text) {
+                    Ok(stdout) => {
+                        let mut doc = Document::from_plain_text(None, &stdout);
+                        doc.title = format!("Pipe: {cmd_line}");
+                        let _ = tx.send(Event::App(AppEvent::PageLoaded {
+                            tab_id,
+                            request_id,
+                            document: Box::new(doc),
+                            from_cache: false,
+                            revalidated: false,
+                            challenge: None,
+                        }));
+                    }
+                    Err(err) => {
+                        let _ = tx.send(Event::App(AppEvent::LoadFailed {
+                            tab_id,
+                            request_id,
+                            target: format!("pipe:{cmd_line}"),
+                            error: err,
+                        }));
+                    }
+                }
+            });
+        }
+        Command::SaveOffline { document } => {
+            let saved_dir = storage_paths.saved_dir.clone();
+            let pass = storage_paths.passphrase.clone();
+            tokio::task::spawn_blocking(move || {
+                let mut archive =
+                    SavedArchive::load_from_dir(&saved_dir, pass.as_deref()).unwrap_or_default();
+                let note = match archive.save_document(&saved_dir, &document, pass.as_deref()) {
+                    Ok(entry) => format!("Archived '{}' offline (open about:saved)", entry.title),
+                    Err(err) => format!("Offline archive failed: {err}"),
+                };
+                let _ = tx.send(Event::App(AppEvent::StatusNote(note)));
+            });
+        }
+        Command::OpenSavedArchive { tab_id, request_id } => {
+            let saved_dir = storage_paths.saved_dir.clone();
+            let pass = storage_paths.passphrase.clone();
+            tokio::task::spawn_blocking(move || {
+                let archive =
+                    SavedArchive::load_from_dir(&saved_dir, pass.as_deref()).unwrap_or_default();
+                let doc = archive.to_document(&saved_dir);
+                let _ = tx.send(Event::App(AppEvent::PageLoaded {
+                    tab_id,
+                    request_id,
+                    document: Box::new(doc),
+                    from_cache: true,
+                    revalidated: false,
+                    challenge: None,
+                }));
+            });
         }
         Command::ApplyVerification {
             tab_id,

@@ -294,12 +294,32 @@ pub enum Command {
     ShowPrivacyStatus,
     ToggleImages,
     SetImageProtocol(ImageProtocol),
+    OpenPipePrompt,
+    PipeActivePage {
+        cmd_line: String,
+        markdown: bool,
+    },
+    SavePageOffline,
+    OpenSavedArchive,
     ToggleImages {
         tab_id: u64,
         request_id: u64,
         document: Box<Document>,
     },
     SetImageProtocol(ImageProtocol),
+    PipeDocument {
+        tab_id: u64,
+        request_id: u64,
+        cmd_line: String,
+        stdin_text: String,
+    },
+    SaveOffline {
+        document: Box<Document>,
+    },
+    OpenSavedArchive {
+        tab_id: u64,
+        request_id: u64,
+    },
 }
 
 #[derive(Debug)]
@@ -818,6 +838,12 @@ impl AppState {
             };
             self.status_message = msg;
             return None;
+        }
+
+        if target.as_str().eq_ignore_ascii_case("about:saved") {
+            tab.active_request_id = tab.active_request_id.wrapping_add(1);
+            let request_id = tab.active_request_id;
+            return Some(Command::OpenSavedArchive { tab_id, request_id });
         }
 
         // Built-in offline `about:*` pages (`about:start`, `about:about`, `about:bookmarks`, `about:history`).
@@ -1546,6 +1572,8 @@ fn map_document_key(state: &AppState, key: KeyEvent) -> Message {
         KeyCode::Char('H') => Message::HistoryBack,
         KeyCode::Char('L') => Message::HistoryForward,
         KeyCode::Char(':') => Message::OpenCommandPalette,
+        KeyCode::Char('|') => Message::OpenPipePrompt,
+        KeyCode::Char('A') => Message::SavePageOffline,
         KeyCode::Char('c') => Message::YankNearestCodeBlock,
         KeyCode::Char('y') => Message::CopyCurrentUrl,
         KeyCode::Char('Y') => Message::CopyFocusedLinkUrl,
@@ -2646,6 +2674,50 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
             })
         }
         Message::SetImageProtocol(proto) => Some(Command::SetImageProtocol(proto)),
+        Message::OpenPipePrompt => {
+            state.command_palette.buffer = "pipe ".to_string();
+            state.command_palette.history_idx = None;
+            state.mode = Mode::CommandInput;
+            None
+        }
+        Message::PipeActivePage { cmd_line, markdown } => {
+            let active_doc = state.tabs.active().active_document().clone();
+            let stdin_text = if markdown {
+                browser_core::to_markdown(&active_doc)
+            } else {
+                browser_core::to_plain_text(&active_doc)
+            };
+            let new_tab_id = state.tabs.open_new_tab(
+                state.viewport_width,
+                state.theme_version,
+                &state.theme,
+                true,
+            );
+            let tab = state.tabs.active_mut();
+            tab.active_request_id = tab.active_request_id.wrapping_add(1);
+            let request_id = tab.active_request_id;
+            tab.loading = true;
+            let msg = format!("Piping page to '{cmd_line}'...");
+            state.status_message = msg.clone();
+            state.push_toast(msg, ToastLevel::Info);
+            Some(Command::PipeDocument {
+                tab_id: new_tab_id,
+                request_id,
+                cmd_line,
+                stdin_text,
+            })
+        }
+        Message::SavePageOffline => {
+            let doc = Box::new(state.tabs.active().active_document().clone());
+            Some(Command::SaveOffline { document: doc })
+        }
+        Message::OpenSavedArchive => {
+            let tab = state.tabs.active_mut();
+            tab.active_request_id = tab.active_request_id.wrapping_add(1);
+            let tab_id = tab.id;
+            let request_id = tab.active_request_id;
+            Some(Command::OpenSavedArchive { tab_id, request_id })
+        }
         Message::OpenVerifyModal => {
             if state
                 .tabs
@@ -3404,6 +3476,15 @@ fn execute_palette_command(state: &mut AppState, raw: &str) -> Option<Command> {
         PaletteAction::ToggleBidi => update(state, Message::ToggleBidiShaping),
         PaletteAction::ToggleImages => update(state, Message::ToggleImages),
         PaletteAction::SetImageProtocol(proto) => update(state, Message::SetImageProtocol(proto)),
+        PaletteAction::Pipe { cmd, markdown } => update(
+            state,
+            Message::PipeActivePage {
+                cmd_line: cmd,
+                markdown,
+            },
+        ),
+        PaletteAction::SaveOffline => update(state, Message::SavePageOffline),
+        PaletteAction::OpenSaved => update(state, Message::OpenSavedArchive),
         PaletteAction::ShowPrivacyStatus => update(state, Message::ShowPrivacyStatus),
         PaletteAction::OpenVerify => update(state, Message::OpenVerifyModal),
         PaletteAction::Export(ExportFormat::Markdown) => update(state, Message::ExportMarkdown),

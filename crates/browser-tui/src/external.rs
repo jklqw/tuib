@@ -138,3 +138,84 @@ pub fn open_external(target: &str, custom_opener: Option<&str>) -> Result<(), St
         .map(|_| ())
         .map_err(|e| format!("failed to launch external opener: {e}"))
 }
+
+const MAX_PIPE_OUTPUT_BYTES: usize = 2 * 1024 * 1024;
+
+/// Pipes `stdin_text` into an external CLI command (tokenized cleanly without invoking a shell)
+/// and returns its UTF-8 stdout (capped at 2 MiB).
+pub fn pipe_text_to_command(cmd_line: &str, stdin_text: &str) -> Result<String, String> {
+    let tokens = split_argv_tokens(cmd_line);
+    let Some((program, args)) = tokens.split_first() else {
+        return Err("pipe command is empty".to_string());
+    };
+
+    let mut child = Command::new(program)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("failed to launch '{program}': {e}"))?;
+
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(stdin_text.as_bytes());
+    }
+
+    let output = child
+        .wait_with_output()
+        .map_err(|e| format!("pipe command '{program}' failed: {e}"))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let detail = if stderr.is_empty() {
+            format!("exit status {}", output.status)
+        } else {
+            stderr
+        };
+        return Err(format!("'{program}' failed: {detail}"));
+    }
+
+    let slice = if output.stdout.len() > MAX_PIPE_OUTPUT_BYTES {
+        &output.stdout[..MAX_PIPE_OUTPUT_BYTES]
+    } else {
+        &output.stdout
+    };
+    Ok(String::from_utf8_lossy(slice).into_owned())
+}
+
+fn split_argv_tokens(input: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let mut quote: Option<char> = None;
+    let mut chars = input.chars().peekable();
+
+    while let Some(ch) = chars.next() {
+        if let Some(q) = quote {
+            if ch == '\\' && q == '"' {
+                if let Some(next) = chars.next() {
+                    current.push(next);
+                }
+            } else if ch == q {
+                quote = None;
+            } else {
+                current.push(ch);
+            }
+        } else if ch == '"' || ch == '\'' {
+            quote = Some(ch);
+        } else if ch.is_whitespace() {
+            if !current.is_empty() {
+                tokens.push(std::mem::take(&mut current));
+            }
+        } else if ch == '\\' {
+            if let Some(next) = chars.next() {
+                current.push(next);
+            }
+        } else {
+            current.push(ch);
+        }
+    }
+    if !current.is_empty() {
+        tokens.push(current);
+    }
+    tokens
+}

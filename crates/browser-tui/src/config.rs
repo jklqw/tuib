@@ -161,6 +161,8 @@ pub struct AppConfig {
     pub image_protocol: String,
     /// Use native JSON APIs for supported sites (e.g. Codeforces contests/problemset/profile).
     pub native_site_apis: bool,
+    /// Environment variable name holding optional passphrase for encrypted local storage.
+    pub passphrase_env: Option<String>,
     /// Custom address-bar `!bang` aliases (e.g. `so = "https://stackoverflow.com/search?q={query}"`).
     pub bangs: HashMap<String, String>,
     pub theme: ThemeConfig,
@@ -200,6 +202,7 @@ impl Default for AppConfig {
             images_enabled: false,
             image_protocol: "auto".to_string(),
             native_site_apis: true,
+            passphrase_env: None,
             bangs: HashMap::new(),
             theme: ThemeConfig {
                 preset: Some("default".to_string()),

@@ -44,7 +44,7 @@ use crate::{
     },
 };
 
-pub const DEFAULT_USER_AGENT: &str = "tui-browser/1.7 (minimal terminal browser)";
+pub const DEFAULT_USER_AGENT: &str = "tui-browser/2.0 (minimal terminal browser)";
 pub const DEFAULT_MAX_RESPONSE_BYTES: usize = 5 * 1024 * 1024; // 5 MiB
 pub const DEFAULT_MAX_DOWNLOAD_BYTES: usize = 50 * 1024 * 1024; // 50 MiB
 
@@ -59,6 +59,8 @@ pub struct HttpConfig {
     pub cache: CacheConfig,
     /// Opt-in cookie persistence path. `None` keeps cookies strictly ephemeral in memory.
     pub cookie_file: Option<PathBuf>,
+    /// Optional passphrase for encrypting persisted cookies.
+    pub cookie_passphrase: Option<String>,
     /// Local Chromium CDP and optional FlareSolverr proxy configuration for Cloudflare/WAF.
     pub cdp: CdpConfig,
     /// Optional HTTP, HTTPS, or SOCKS5 proxy URL (e.g. `socks5h://127.0.0.1:9050`).
@@ -84,6 +86,7 @@ impl Default for HttpConfig {
             max_download_bytes: DEFAULT_MAX_DOWNLOAD_BYTES,
             cache: CacheConfig::default(),
             cookie_file: None,
+            cookie_passphrase: None,
             cdp: CdpConfig::default(),
             proxy: None,
             privacy: PrivacyConfig::default(),
@@ -357,7 +360,9 @@ impl HttpClient {
             config.cdp.proxy = config.proxy.clone();
         }
         let jar = match &config.cookie_file {
-            Some(path) => CookieJar::load_from_file(path)?,
+            Some(path) => {
+                CookieJar::load_from_file_encrypted(path, config.cookie_passphrase.as_deref())?
+            }
             None => CookieJar::new(),
         };
         let cookies = SharedCookieJar::new(jar);
@@ -622,7 +627,8 @@ impl HttpClient {
     }
 
     pub fn save_cookies(&self, path: &Path) -> Result<usize, CoreError> {
-        self.cookies.save_to_file(path)
+        self.cookies
+            .save_to_file_encrypted(path, self.config.cookie_passphrase.as_deref())
     }
 
     /// Imports cookies from a standard Netscape `cookies.txt` file into the active cookie jar.

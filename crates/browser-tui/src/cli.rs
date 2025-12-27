@@ -124,6 +124,10 @@ pub struct Cli {
     #[arg(long)]
     pub no_native_apis: bool,
 
+    /// Environment variable holding the passphrase for encrypted local storage (default: TUI_BROWSER_PASSPHRASE)
+    #[arg(long, value_name = "ENV_VAR")]
+    pub passphrase_env: Option<String>,
+
     /// Disable the in-memory LRU HTTP response cache
     #[arg(long)]
     pub no_cache: bool,

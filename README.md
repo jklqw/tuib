@@ -1,4 +1,4 @@
-# tui-browser (v1.7.0)
+# tui-browser (v2.0.0)
 
 A lightweight, fast, keyboard-first (with optional mouse support) terminal web browser in Rust inspired by Basalt's clean three-crate architecture.
 
@@ -9,6 +9,12 @@ A lightweight, fast, keyboard-first (with optional mouse support) terminal web b
 | `crates/browser-core` | Pure domain logic with **zero UI/terminal dependencies**: pure-Rust TLS HTTP/file fetcher + streaming downloads (`reqwest`), session `CookieStore`, bounded LRU `HttpCache` (`Cache-Control` / `ETag` / `304`), HTML5-to-IR parser (`scraper`), native RSS 2.0 & Atom feed parser (`feed.rs`), forms (`GET`/`POST`), reversible heuristic Reader Mode & View Source, Markdown/Plain-Text exporter (`export.rs`), open-tabs `SessionSnapshot` (`session.rs`), persistent JSONL bookmarks & history (`0600` perms), fuzzy search, and ANSI/DCS/BiDi sanitizer. |
 | `crates/browser-widgets` | Reusable `ratatui` widgets with unified role-based `Theme` styling and mouse hit-testing: `unicode-width` `DocumentLayout` & `LayoutCache`, `DocumentView`, `TabBar`, collapsible `OutlinePane`, `AddressBar`, `StatusBar`, `PickerModal`, `HelpModal`, `Toast`, and Vimium link hints. |
 | `crates/browser-tui` | Binary shell: async Elm-style (TEA) event loop, panic-safe terminal & mouse lifecycle guard, `TabManager` with session restore, layered TOML config + CLI overrides, custom keybinding validation, built-in `about:*` pages, and shell-free OS handoff. |
+
+## What's New in `v2.0.0`
+
+- **Pipe Active Page to External CLI (`|` / `:pipe` / `:pipe-md`):** Press `|` to pipe the active page's plain text (or `:pipe-md` for Markdown) into any local CLI tool (translators, summarizers, `grep`, scripts) and open stdout in a new tab—executed via shell-free argv tokenization.
+- **Offline Reading Archive (`A` / `:save-offline` / `about:saved`):** Save self-contained local HTML snapshots of any page and browse them anytime offline via `about:saved`.
+- **Passphrase-Encrypted Local Storage (`browser-core::crypto`):** Set `TUI_BROWSER_PASSPHRASE` (or `--passphrase-env <VAR>`) to transparently encrypt `bookmarks.jsonl`, `history.jsonl`, `session.json`, `cookies`, and `saved/index.json` with pure-Rust PBKDF2-HMAC-SHA256 + ChaCha20 authenticated encryption.
 
 ## What's New in `v1.7.0`
 

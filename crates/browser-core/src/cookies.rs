@@ -9,7 +9,11 @@ use std::{
 use reqwest::{cookie::CookieStore, header::HeaderValue};
 use url::Url;
 
-use crate::{challenge::NetscapeCookie, error::CoreError};
+use crate::{
+    challenge::NetscapeCookie,
+    crypto::{read_protected_bytes, write_protected_bytes},
+    error::CoreError,
+};
 
 const DEFAULT_MAX_COOKIES: usize = 1024;
 const DEFAULT_MAX_PER_DOMAIN: usize = 64;
@@ -256,6 +260,86 @@ impl CookieJar {
     }
 
     /// Persists non-expired, non-session cookies to `path` with restrictive `0600` permissions on Unix.
+    pub fn load_from_file_encrypted(
+        path: &Path,
+        passphrase: Option<&str>,
+    ) -> Result<Self, CoreError> {
+        if !path.exists() {
+            return Ok(Self::new());
+        }
+        let bytes = read_protected_bytes(path, passphrase)?;
+        let raw = String::from_utf8_lossy(&bytes);
+        let mut jar = Self::new();
+        let now = now_unix_secs();
+        for line in raw.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            let parts: Vec<&str> = trimmed.split('	').collect();
+            if parts.len() < 7 {
+                continue;
+            }
+            let domain = parts[0].trim_start_matches('.').to_ascii_lowercase();
+            let host_only = !parts[1].eq_ignore_ascii_case("TRUE");
+            let path_val = parts[2].to_string();
+            let secure = parts[3].eq_ignore_ascii_case("TRUE");
+            let exp: u64 = parts[4].parse().unwrap_or(0);
+            let expires_at_unix = (exp > 0).then_some(exp);
+            let name = parts[5].to_string();
+            let value = parts[6].to_string();
+            if name.is_empty() || domain.is_empty() {
+                continue;
+            }
+            if expires_at_unix.is_some_and(|e| e <= now) {
+                continue;
+            }
+            jar.cookies.push(StoredCookie {
+                name,
+                value,
+                domain,
+                path: path_val,
+                host_only,
+                secure,
+                http_only: false,
+                expires_at_unix,
+            });
+        }
+        Ok(jar)
+    }
+
+    pub fn save_to_file_encrypted(
+        &self,
+        path: &Path,
+        passphrase: Option<&str>,
+    ) -> Result<usize, CoreError> {
+        let now = now_unix_secs();
+        let mut out = String::from("# Netscape HTTP Cookie File (tui-browser)
+");
+        let mut count = 0usize;
+        for c in &self.cookies {
+            if c.expires_at_unix.is_some_and(|e| e <= now) {
+                continue;
+            }
+            let dom = if c.host_only {
+                c.domain.clone()
+            } else {
+                format!(".{}", c.domain)
+            };
+            let include_sub = if c.host_only { "FALSE" } else { "TRUE" };
+            let secure = if c.secure { "TRUE" } else { "FALSE" };
+            let exp = c.expires_at_unix.unwrap_or(0);
+            out.push_str(&format!(
+                "{dom}	{include_sub}	{}	{secure}	{exp}	{}	{}
+",
+                c.path, c.name, c.value
+            ));
+            count += 1;
+        }
+        write_protected_bytes(path, out.as_bytes(), passphrase)?;
+        Ok(count)
+    }
+
     pub fn save_to_file(&self, path: &Path) -> Result<usize, CoreError> {
         let now = now_unix_secs();
         if let Some(parent) = path.parent()
@@ -375,6 +459,18 @@ impl SharedCookieJar {
 
     pub fn clear(&self) -> usize {
         self.inner.lock().map(|mut j| j.clear()).unwrap_or(0)
+    }
+
+    pub fn save_to_file_encrypted(
+        &self,
+        path: &Path,
+        passphrase: Option<&str>,
+    ) -> Result<usize, CoreError> {
+        let guard = self
+            .inner
+            .lock()
+            .map_err(|_| CoreError::Http("cookie jar lock poisoned".to_string()))?;
+        guard.save_to_file_encrypted(path, passphrase)
     }
 
     pub fn save_to_file(&self, path: &Path) -> Result<usize, CoreError> {

@@ -2,6 +2,11 @@
 
 All notable milestones of `tui-browser`, organized by incremental development phase.
 
+## [2.0.0] — Phase 15: Pipe to CLI (`|`), Offline Reading Archive (`about:saved`) & Encrypted Local Storage
+- **Pipe Active Page to External CLI (`|` / `:pipe` / `:pipe-md`):** Sends the active page's clean plain text or Markdown into any local command's stdin via shell-free argv tokenization (capped at 2 MiB stdout) and opens the result in a new browser tab.
+- **Offline Reading Archive (`browser-core::archive`, `A` / `:save-offline` / `about:saved`):** Saves self-contained local HTML snapshots and metadata under `$XDG_DATA_HOME/tui-browser/saved/` and renders `about:saved` with clickable `file://` links for instant offline browsing.
+- **Passphrase-Encrypted Local Storage (`browser-core::crypto`):** Zero-extra-dependency pure-Rust PBKDF2-HMAC-SHA256 + ChaCha20 authenticated encryption (`TUIBENC1` envelope) for `bookmarks.jsonl`, `history.jsonl`, `session.json`, `cookies`, and `saved/index.json` via `TUI_BROWSER_PASSPHRASE` or `--passphrase-env <VAR>` / `passphrase_env`. Transparently reads existing plaintext files when no passphrase is set.
+
 ## [1.7.0] — Phase 14: Terminal Inline Images & Native Site Views (Codeforces API, arXiv, Wikipedia)
 - **Terminal Inline Images (`browser-core::media` + `browser-widgets::image_render`):** Opt-in PNG/JPEG/GIF/WebP decoding (via pure-Rust `image` crate), automatic terminal protocol detection (`auto`, `halfblock`, `kitty`, `sixel`), Kitty APC & Sixel DCS encoders, and Ratatui-native truecolor Unicode half-block (`▀`) rendering inside `DocumentLayout` so images scroll and clip cleanly beneath borders and modals. Toggle live with `I` or `:images`, switch protocols with `:image-proto <auto|halfblock|kitty|sixel>`, or start with `--images`.
 - **Site-Specific Native Views (`browser-core::sites`):**

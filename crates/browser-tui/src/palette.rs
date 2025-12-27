@@ -25,8 +25,12 @@ pub const PALETTE_COMMANDS: &[&str] = &[
     "newtab",
     "open",
     "outline",
+    "pipe",
+    "pipe-md",
     "privacy",
     "quit",
+    "save-offline",
+    "saved",
     "reader",
     "reload",
     "source",
@@ -48,6 +52,9 @@ pub enum PaletteAction {
     ToggleBidi,
     ToggleImages,
     SetImageProtocol(ImageProtocol),
+    Pipe { cmd: String, markdown: bool },
+    SaveOffline,
+    OpenSaved,
     ShowPrivacyStatus,
     OpenVerify,
     Export(ExportFormat),
@@ -137,6 +144,28 @@ pub fn parse_command(raw: &str) -> Result<PaletteAction, String> {
             }
         }
         "privacy" | "proxy" => Ok(PaletteAction::ShowPrivacyStatus),
+        "pipe" => {
+            if rest.is_empty() {
+                Err("Usage: :pipe <command [args...]>".to_string())
+            } else {
+                Ok(PaletteAction::Pipe {
+                    cmd: rest.to_string(),
+                    markdown: false,
+                })
+            }
+        }
+        "pipe-md" => {
+            if rest.is_empty() {
+                Err("Usage: :pipe-md <command [args...]>".to_string())
+            } else {
+                Ok(PaletteAction::Pipe {
+                    cmd: rest.to_string(),
+                    markdown: true,
+                })
+            }
+        }
+        "save-offline" | "archive" => Ok(PaletteAction::SaveOffline),
+        "saved" => Ok(PaletteAction::OpenSaved),
         "verify" => Ok(PaletteAction::OpenVerify),
         "export" | "save" => match rest.to_ascii_lowercase().as_str() {
             "" | "md" | "markdown" => Ok(PaletteAction::Export(ExportFormat::Markdown)),

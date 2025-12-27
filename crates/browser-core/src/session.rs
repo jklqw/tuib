@@ -6,7 +6,11 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::{error::CoreError, sanitize::sanitize_inline_text};
+use crate::{
+    crypto::{read_protected_bytes, write_protected_bytes},
+    error::CoreError,
+    sanitize::sanitize_inline_text,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SavedTab {
@@ -26,6 +30,33 @@ pub struct SessionSnapshot {
 }
 
 impl SessionSnapshot {
+    /// Saves the open-tabs snapshot as pretty JSON with `0600` Unix permissions,
+    /// optionally encrypted with `passphrase`.
+    pub fn save_to_file_encrypted(
+        &self,
+        path: &Path,
+        passphrase: Option<&str>,
+    ) -> Result<(), CoreError> {
+        let encoded = serde_json::to_string_pretty(self)
+            .map_err(|e| CoreError::Io(std::io::Error::other(e.to_string())))?;
+        write_protected_bytes(path, encoded.as_bytes(), passphrase)
+    }
+
+    /// Loads a previously saved session snapshot, transparently decrypting if encrypted.
+    pub fn load_from_file_encrypted(
+        path: &Path,
+        passphrase: Option<&str>,
+    ) -> Result<Self, CoreError> {
+        if !path.exists() {
+            return Ok(Self::default());
+        }
+        let bytes = read_protected_bytes(path, passphrase)?;
+        let raw = String::from_utf8_lossy(&bytes);
+        let parsed: Self = serde_json::from_str(&raw)
+            .map_err(|e| CoreError::Io(std::io::Error::other(e.to_string())))?;
+        Ok(parsed)
+    }
+
     /// Saves the open-tabs snapshot as pretty JSON with `0600` Unix permissions.
     pub fn save_to_file(&self, path: &Path) -> Result<(), CoreError> {
         if let Some(parent) = path.parent()

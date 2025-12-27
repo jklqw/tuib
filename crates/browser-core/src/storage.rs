@@ -7,7 +7,11 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::{error::CoreError, sanitize::sanitize_inline_text};
+use crate::{
+    crypto::{read_protected_bytes, write_protected_bytes},
+    error::CoreError,
+    sanitize::sanitize_inline_text,
+};
 
 pub const DEFAULT_MAX_HISTORY_ENTRIES: usize = 2000;
 
@@ -138,6 +142,48 @@ impl BookmarkStore {
             }
         }
         Ok(store)
+    }
+
+    pub fn load_from_file_encrypted(
+        path: &Path,
+        passphrase: Option<&str>,
+    ) -> Result<Self, CoreError> {
+        if !path.exists() {
+            return Ok(Self::new());
+        }
+        let bytes = read_protected_bytes(path, passphrase)?;
+        let raw = String::from_utf8_lossy(&bytes);
+        let mut store = Self::new();
+        for line in raw.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if let Ok(bm) = serde_json::from_str::<Bookmark>(trimmed)
+                && !store.contains(&bm.url)
+            {
+                store.items.push(bm);
+            }
+        }
+        Ok(store)
+    }
+
+    pub fn save_to_file_encrypted(
+        &self,
+        path: &Path,
+        passphrase: Option<&str>,
+    ) -> Result<usize, CoreError> {
+        let mut out = String::new();
+        let mut count = 0usize;
+        for item in &self.items {
+            if let Ok(line) = serde_json::to_string(item) {
+                out.push_str(&line);
+                out.push('\n');
+                count += 1;
+            }
+        }
+        write_protected_bytes(path, out.as_bytes(), passphrase)?;
+        Ok(count)
     }
 
     pub fn save_to_file(&self, path: &Path) -> Result<usize, CoreError> {
@@ -290,6 +336,50 @@ impl GlobalHistoryStore {
             store.entries.truncate(store.max_entries);
         }
         Ok(store)
+    }
+
+    pub fn load_from_file_encrypted(
+        path: &Path,
+        passphrase: Option<&str>,
+    ) -> Result<Self, CoreError> {
+        if !path.exists() {
+            return Ok(Self::new());
+        }
+        let bytes = read_protected_bytes(path, passphrase)?;
+        let raw = String::from_utf8_lossy(&bytes);
+        let mut store = Self::new();
+        for line in raw.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if let Ok(entry) = serde_json::from_str::<GlobalHistoryEntry>(trimmed) {
+                store.entries.push(entry);
+            }
+        }
+        store
+            .entries
+            .sort_by_key(|a| std::cmp::Reverse(a.visited_at_unix));
+        store.entries.truncate(store.max_entries);
+        Ok(store)
+    }
+
+    pub fn save_to_file_encrypted(
+        &self,
+        path: &Path,
+        passphrase: Option<&str>,
+    ) -> Result<usize, CoreError> {
+        let mut out = String::new();
+        let mut count = 0usize;
+        for entry in &self.entries {
+            if let Ok(line) = serde_json::to_string(entry) {
+                out.push_str(&line);
+                out.push('\n');
+                count += 1;
+            }
+        }
+        write_protected_bytes(path, out.as_bytes(), passphrase)?;
+        Ok(count)
     }
 
     pub fn save_to_file(&self, path: &Path) -> Result<usize, CoreError> {
