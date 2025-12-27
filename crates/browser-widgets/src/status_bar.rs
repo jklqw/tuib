@@ -10,7 +10,10 @@ pub const SPINNER_FRAMES: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", 
 
 pub struct StatusBar<'a> {
     mode: &'a str,
+    mode_bg: Color,
     message: &'a str,
+    link_preview: Option<&'a str>,
+    hint_input: Option<&'a str>,
     scroll_y: usize,
     max_scroll_y: usize,
     scroll_x: usize,
@@ -23,7 +26,10 @@ impl<'a> StatusBar<'a> {
     pub fn new(mode: &'a str, message: &'a str) -> Self {
         Self {
             mode,
+            mode_bg: Color::Cyan,
             message,
+            link_preview: None,
+            hint_input: None,
             scroll_y: 0,
             max_scroll_y: 0,
             scroll_x: 0,
@@ -31,6 +37,21 @@ impl<'a> StatusBar<'a> {
             loading: false,
             spinner_frame: 0,
         }
+    }
+
+    pub fn mode_color(mut self, color: Color) -> Self {
+        self.mode_bg = color;
+        self
+    }
+
+    pub fn link_preview(mut self, preview: Option<&'a str>) -> Self {
+        self.link_preview = preview;
+        self
+    }
+
+    pub fn hint_input(mut self, typed: Option<&'a str>) -> Self {
+        self.hint_input = typed;
+        self
     }
 
     pub fn scroll(mut self, scroll_y: usize, max_scroll_y: usize, scroll_x: usize) -> Self {
@@ -72,7 +93,7 @@ impl Widget for StatusBar<'_> {
                 format!(" {} ", self.mode),
                 Style::default()
                     .fg(Color::Black)
-                    .bg(Color::Cyan)
+                    .bg(self.mode_bg)
                     .add_modifier(Modifier::BOLD),
             ),
             Span::raw(" "),
@@ -88,19 +109,47 @@ impl Widget for StatusBar<'_> {
             ));
         }
 
-        spans.push(Span::styled(self.message, Style::default().fg(Color::Gray)));
+        if let Some(typed) = self.hint_input {
+            spans.push(Span::styled(
+                format!("Hint: {typed} "),
+                Style::default()
+                    .fg(Color::Yellow)
+                    .add_modifier(Modifier::BOLD),
+            ));
+            spans.push(Span::styled(
+                "(type badge letters to jump, Esc to cancel)",
+                Style::default().fg(Color::DarkGray),
+            ));
+        } else if let Some(target_url) = self.link_preview {
+            spans.push(Span::styled(
+                "-> ",
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD),
+            ));
+            spans.push(Span::styled(
+                target_url,
+                Style::default().fg(Color::LightBlue),
+            ));
+            spans.push(Span::styled(
+                "  [Enter follow | Tab next | Y copy | O external]",
+                Style::default().fg(Color::DarkGray),
+            ));
+        } else {
+            spans.push(Span::styled(self.message, Style::default().fg(Color::Gray)));
 
-        let mut meta = vec![self.position_label()];
-        if self.scroll_x > 0 {
-            meta.push(format!("col +{}", self.scroll_x));
+            let mut meta = vec![self.position_label()];
+            if self.scroll_x > 0 {
+                meta.push(format!("col +{}", self.scroll_x));
+            }
+            meta.push(format!("{} links", self.link_count));
+            meta.push("o url | Tab/f links | H/L hist | q quit".to_string());
+
+            spans.push(Span::styled(
+                format!("  [{}]", meta.join(" | ")),
+                Style::default().fg(Color::DarkGray),
+            ));
         }
-        meta.push(format!("{} links", self.link_count));
-        meta.push("j/k scroll | h/l pan | r reload | q quit".to_string());
-
-        spans.push(Span::styled(
-            format!("  [{}]", meta.join(" | ")),
-            Style::default().fg(Color::DarkGray),
-        ));
 
         Paragraph::new(Line::from(spans)).render(area, buf);
     }

@@ -7,15 +7,21 @@ use ratatui::{
 };
 use unicode_width::UnicodeWidthChar;
 
-use crate::layout::{DocumentLayout, VirtualSpan};
+use crate::{
+    hints::LinkHint,
+    layout::{DocumentLayout, VirtualSpan},
+};
 
-/// Read-only scrollable document viewport backed by pre-wrapped [`DocumentLayout`] rows.
+/// Scrollable document viewport backed by pre-wrapped [`DocumentLayout`] rows,
+/// supporting focused-link highlighting and Vimium-style link hint overlays.
 pub struct DocumentView<'a> {
     layout: &'a DocumentLayout,
     title: &'a str,
     scroll_y: usize,
     scroll_x: usize,
     focused_link: Option<usize>,
+    hints: &'a [LinkHint],
+    hint_typed: &'a str,
 }
 
 impl<'a> DocumentView<'a> {
@@ -26,6 +32,8 @@ impl<'a> DocumentView<'a> {
             scroll_y: 0,
             scroll_x: 0,
             focused_link: None,
+            hints: &[],
+            hint_typed: "",
         }
     }
 
@@ -37,6 +45,12 @@ impl<'a> DocumentView<'a> {
 
     pub fn focused_link(mut self, link_id: Option<usize>) -> Self {
         self.focused_link = link_id;
+        self
+    }
+
+    pub fn hints(mut self, hints: &'a [LinkHint], typed: &'a str) -> Self {
+        self.hints = hints;
+        self.hint_typed = typed;
         self
     }
 }
@@ -73,9 +87,100 @@ impl Widget for DocumentView<'_> {
             Line::from(spans).render(row_area, buf);
         }
 
-        // Draw a minimal scrollbar thumb on the right frame border when content overflows vertically.
+        if !self.hints.is_empty() {
+            render_hint_overlays(
+                inner,
+                buf,
+                self.layout,
+                self.scroll_y,
+                self.scroll_x,
+                self.hints,
+                self.hint_typed,
+            );
+        }
+
         if total_lines > visible_rows && area.width >= 2 && area.height >= 3 {
             render_border_scrollbar(area, buf, self.scroll_y, total_lines, visible_rows);
+        }
+    }
+}
+
+fn render_hint_overlays(
+    inner: Rect,
+    buf: &mut Buffer,
+    layout: &DocumentLayout,
+    scroll_y: usize,
+    scroll_x: usize,
+    hints: &[LinkHint],
+    typed: &str,
+) {
+    let visible_end = scroll_y.saturating_add(inner.height as usize);
+    let badge_style = Style::default()
+        .fg(Color::Black)
+        .bg(Color::Yellow)
+        .add_modifier(Modifier::BOLD);
+    let matched_style = Style::default()
+        .fg(Color::DarkGray)
+        .bg(Color::Yellow)
+        .add_modifier(Modifier::BOLD);
+    let bracket_style = Style::default()
+        .fg(Color::Black)
+        .bg(Color::Yellow);
+
+    for hint in hints {
+        if !hint.label.starts_with(typed) {
+            continue;
+        }
+        if hint.row < scroll_y || hint.row >= visible_end {
+            continue;
+        }
+
+        let skip_x = layout
+            .lines
+            .get(hint.row)
+            .is_some_and(|l| l.scrollable_x)
+            .then_some(scroll_x)
+            .unwrap_or(0);
+
+        if hint.col < skip_x {
+            continue;
+        }
+        let rel_col = hint.col - skip_x;
+        let badge_len = hint.label.len() + 2; // [label]
+        let max_start = (inner.width as usize).saturating_sub(badge_len);
+        let draw_col = rel_col.min(max_start);
+
+        let y = inner.y + (hint.row - scroll_y) as u16;
+        let base_x = inner.x + draw_col as u16;
+
+        let mut cursor_x = base_x;
+        if cursor_x < inner.x + inner.width
+            && let Some(cell) = buf.cell_mut((cursor_x, y))
+        {
+            cell.set_symbol("[").set_style(bracket_style);
+        }
+        cursor_x = cursor_x.saturating_add(1);
+
+        for (i, ch) in hint.label.chars().enumerate() {
+            if cursor_x >= inner.x + inner.width {
+                break;
+            }
+            let style = if i < typed.len() {
+                matched_style
+            } else {
+                badge_style
+            };
+            if let Some(cell) = buf.cell_mut((cursor_x, y)) {
+                let mut s = [0u8; 4];
+                cell.set_symbol(ch.encode_utf8(&mut s)).set_style(style);
+            }
+            cursor_x = cursor_x.saturating_add(1);
+        }
+
+        if cursor_x < inner.x + inner.width
+            && let Some(cell) = buf.cell_mut((cursor_x, y))
+        {
+            cell.set_symbol("]").set_style(bracket_style);
         }
     }
 }
@@ -170,13 +275,11 @@ pub(crate) fn slice_spans_horizontally(
                 break;
             }
             if col < skip_cols && ch_end > skip_cols {
-                // Skipped the left half of a wide glyph: emit a single pad space.
                 visible.push(' ');
                 col = ch_end;
                 continue;
             }
             if ch_end > end_col {
-                // Right half of a wide glyph would overflow: stop cleanly.
                 break;
             }
             visible.push(ch);
@@ -197,40 +300,50 @@ mod tests {
 
     use crate::{
         document_view::{DocumentView, slice_spans_horizontally},
+        hints::generate_visible_hints,
         layout::{DocumentLayout, VirtualSpan},
     };
-    use browser_core::{Block, Document, InlineSpan};
+    use browser_core::{Block, Document, InlineSpan, Link};
+    use url::Url;
 
     #[test]
     fn slices_ascii_and_wide_chars_horizontally_without_overflow() {
         let spans = vec![VirtualSpan::new("ab日本cd", Style::default(), None)];
-        // Columns: a(0) b(1) 日(2..4) 本(4..6) c(6) d(7)
         let sliced = slice_spans_horizontally(&spans, 3, 4, None);
         let text: String = sliced.iter().map(|s| s.content.as_ref()).collect();
-        // Column 3 is right half of '日' -> space, then '本'(4..6), then 'c'(6)
         assert_eq!(text, " 本c");
     }
 
     #[test]
-    fn renders_on_tiny_and_empty_viewports_without_panicking() {
+    fn renders_hints_and_tiny_viewports_without_panicking() {
         let doc = Document {
             url: None,
-            title: "Empty".to_string(),
-            blocks: vec![Block::Paragraph(vec![InlineSpan::plain("Hello world")])],
-            links: Vec::new(),
+            title: "Links".to_string(),
+            blocks: vec![Block::Paragraph(vec![
+                InlineSpan::plain("Go "),
+                InlineSpan::link("here", 0),
+            ])],
+            links: vec![Link {
+                id: 0,
+                href: Url::parse("https://example.com/").unwrap(),
+                text: "here".to_string(),
+            }],
             headings: Vec::new(),
             anchors: Vec::new(),
         };
-        let layout = DocumentLayout::compute(&doc, 10);
+        let layout = DocumentLayout::compute(&doc, 20);
+        let hints = generate_visible_hints(&layout, 0, 10);
 
-        let mut buf = Buffer::empty(Rect::new(0, 0, 2, 2));
+        let mut buf = Buffer::empty(Rect::new(0, 0, 22, 6));
+        DocumentView::new(&layout, &doc.title)
+            .focused_link(Some(0))
+            .hints(&hints, "")
+            .render(Rect::new(0, 0, 22, 6), &mut buf);
+
+        let mut tiny = Buffer::empty(Rect::new(0, 0, 2, 2));
         DocumentView::new(&layout, &doc.title)
             .scroll(999, 999)
-            .render(Rect::new(0, 0, 2, 2), &mut buf);
-
-        let mut buf2 = Buffer::empty(Rect::new(0, 0, 12, 5));
-        DocumentView::new(&layout, &doc.title)
-            .scroll(0, 0)
-            .render(Rect::new(0, 0, 12, 5), &mut buf2);
+            .hints(&hints, "")
+            .render(Rect::new(0, 0, 2, 2), &mut tiny);
     }
 }

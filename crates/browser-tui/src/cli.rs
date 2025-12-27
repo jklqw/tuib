@@ -1,4 +1,6 @@
 use std::path::PathBuf;
+
+use browser_core::DEFAULT_SEARCH_ENGINE_TEMPLATE;
 use clap::Parser;
 
 #[derive(Debug, Parser)]
@@ -14,6 +16,10 @@ pub struct Cli {
     /// Headless layout debug mode: print laid-out virtual lines at the given column width
     #[arg(long, value_name = "WIDTH")]
     pub dump_layout: Option<u16>,
+
+    /// Search engine URL template containing `{query}` for address-bar search fallback
+    #[arg(long, default_value = DEFAULT_SEARCH_ENGINE_TEMPLATE)]
+    pub search_engine: String,
 
     /// HTTP request timeout in seconds
     #[arg(long, default_value_t = 20)]

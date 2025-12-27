@@ -58,6 +58,14 @@ impl InlineSpan {
             link_id: None,
         }
     }
+
+    pub fn link(text: impl Into<String>, link_id: usize) -> Self {
+        Self {
+            text: text.into(),
+            style: SpanStyle::default(),
+            link_id: Some(link_id),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -117,8 +125,38 @@ pub struct Document {
 
 impl Document {
     pub fn welcome() -> Self {
+        let start_url = Url::parse("about:start").expect("static url");
+        let links = vec![
+            Link {
+                id: 0,
+                href: Url::parse("https://example.com/").expect("static url"),
+                text: "Example Domain".to_string(),
+            },
+            Link {
+                id: 1,
+                href: Url::parse("https://lite.duckduckgo.com/lite/").expect("static url"),
+                text: "DuckDuckGo Lite".to_string(),
+            },
+            Link {
+                id: 2,
+                href: Url::parse("https://en.wikipedia.org/wiki/Rust_(programming_language)")
+                    .expect("static url"),
+                text: "Rust on Wikipedia".to_string(),
+            },
+            Link {
+                id: 3,
+                href: Url::parse("about:start#controls").expect("static url"),
+                text: "Jump to Controls (#controls)".to_string(),
+            },
+            Link {
+                id: 4,
+                href: Url::parse("about:start#architecture").expect("static url"),
+                text: "Jump to Architecture (#architecture)".to_string(),
+            },
+        ];
+
         Self {
-            url: None,
+            url: Some(start_url),
             title: "Start Page".to_string(),
             blocks: vec![
                 Block::Heading {
@@ -127,13 +165,36 @@ impl Document {
                     fragment: Some("top".to_string()),
                 },
                 Block::Paragraph(vec![
-                    InlineSpan::plain("Phase 2 is active: "),
-                    InlineSpan::bold("width-aware virtual-line layout engine"),
-                    InlineSpan::plain(" with "),
-                    InlineSpan::code("unicode-width"),
-                    InlineSpan::plain(" wrapping, cached layout per "),
-                    InlineSpan::code("(doc_version, width)"),
-                    InlineSpan::plain(", adaptive tables, and horizontal code panning."),
+                    InlineSpan::plain("Phase 3 is active: "),
+                    InlineSpan::bold("interactive hyperlink navigation"),
+                    InlineSpan::plain(", "),
+                    InlineSpan::bold("Vimium link hints (f)"),
+                    InlineSpan::plain(", "),
+                    InlineSpan::bold("address bar (o / Ctrl+l)"),
+                    InlineSpan::plain(", "),
+                    InlineSpan::code("#fragment"),
+                    InlineSpan::plain(" jumps, and "),
+                    InlineSpan::bold("back/forward history (H / L)"),
+                    InlineSpan::plain("."),
+                ]),
+                Block::Paragraph(vec![
+                    InlineSpan::bold("Try links now "),
+                    InlineSpan::plain("(press "),
+                    InlineSpan::code("Tab"),
+                    InlineSpan::plain(" or "),
+                    InlineSpan::code("f"),
+                    InlineSpan::plain("): "),
+                    InlineSpan::link("Example Domain", 0),
+                    InlineSpan::plain(" · "),
+                    InlineSpan::link("DuckDuckGo Lite", 1),
+                    InlineSpan::plain(" · "),
+                    InlineSpan::link("Rust on Wikipedia", 2),
+                ]),
+                Block::Paragraph(vec![
+                    InlineSpan::bold("In-page anchors: "),
+                    InlineSpan::link("Jump to Controls (#controls)", 3),
+                    InlineSpan::plain(" · "),
+                    InlineSpan::link("Jump to Architecture (#architecture)", 4),
                 ]),
                 Block::Rule,
                 Block::Heading {
@@ -149,24 +210,34 @@ impl Document {
                     ],
                     rows: vec![
                         vec![
-                            vec![InlineSpan::code("j / k, Up / Down")],
-                            vec![InlineSpan::plain("Scroll line by line")],
-                            vec![InlineSpan::plain("Clamped cleanly to layout bounds")],
+                            vec![InlineSpan::code("o / Ctrl+l")],
+                            vec![InlineSpan::plain("Focus Address Bar")],
+                            vec![InlineSpan::plain("URL, domain, local file, or search query")],
                         ],
                         vec![
-                            vec![InlineSpan::code("Ctrl+d / Ctrl+u")],
-                            vec![InlineSpan::plain("Half-page scroll")],
-                            vec![InlineSpan::plain("PageDown / Space / PageUp for full page")],
+                            vec![InlineSpan::code("Tab / Shift+Tab")],
+                            vec![InlineSpan::plain("Cycle focused link")],
+                            vec![InlineSpan::plain("Enter follows; Esc clears focus")],
                         ],
                         vec![
-                            vec![InlineSpan::code("gg / G")],
-                            vec![InlineSpan::plain("Jump to top / bottom")],
-                            vec![InlineSpan::plain("Home / End also supported")],
+                            vec![InlineSpan::code("f")],
+                            vec![InlineSpan::plain("Link Hints mode")],
+                            vec![InlineSpan::plain("Type badge letters to jump instantly")],
                         ],
                         vec![
-                            vec![InlineSpan::code("h / l / 0")],
-                            vec![InlineSpan::plain("Pan wide code & tables")],
-                            vec![InlineSpan::plain("Prose stays wrapped to viewport width")],
+                            vec![InlineSpan::code("H / L (Alt+Left/Right)")],
+                            vec![InlineSpan::plain("History Back / Forward")],
+                            vec![InlineSpan::plain("Restores exact scroll offset & link focus")],
+                        ],
+                        vec![
+                            vec![InlineSpan::code("j / k, Ctrl+d/u, gg/G")],
+                            vec![InlineSpan::plain("Vertical scrolling")],
+                            vec![InlineSpan::plain("h / l / 0 pans wide code & tables")],
+                        ],
+                        vec![
+                            vec![InlineSpan::code("y / Y / O")],
+                            vec![InlineSpan::plain("Copy URL / Copy link / Open external")],
+                            vec![InlineSpan::plain("Handoff media, PDFs, or links to OS")],
                         ],
                         vec![
                             vec![InlineSpan::code("r / q")],
@@ -185,11 +256,11 @@ impl Document {
                     content: "HTTP/File -> scraper DOM -> browser-core::Document IR -> LayoutCache(version, width) -> browser-widgets::DocumentView -> ratatui Buffer\nTry pressing 'l' and 'h' to horizontally pan this intentionally wide architecture diagram line across narrow terminal windows.".to_string(),
                 },
                 Block::Quote(vec![
-                    InlineSpan::plain("Next milestone (Phase 3): "),
-                    InlineSpan::italic("hyperlink focus cycling, Vimium-style hint labels, interactive address bar, fragment jumps, and back/forward history."),
+                    InlineSpan::plain("Next milestone (Phase 4): "),
+                    InlineSpan::italic("multi-tab workspace, collapsible heading OutlinePane, live in-page search (/), and one-key Reader Mode (r)."),
                 ]),
             ],
-            links: Vec::new(),
+            links,
             headings: vec![
                 Heading {
                     level: 1,
@@ -200,13 +271,13 @@ impl Document {
                 Heading {
                     level: 2,
                     text: "Controls".to_string(),
-                    block_index: 3,
+                    block_index: 5,
                     fragment: Some("controls".to_string()),
                 },
                 Heading {
                     level: 2,
                     text: "Pipeline Architecture".to_string(),
-                    block_index: 5,
+                    block_index: 7,
                     fragment: Some("architecture".to_string()),
                 },
             ],
@@ -217,11 +288,11 @@ impl Document {
                 },
                 Anchor {
                     id: "controls".to_string(),
-                    block_index: 3,
+                    block_index: 5,
                 },
                 Anchor {
                     id: "architecture".to_string(),
-                    block_index: 5,
+                    block_index: 7,
                 },
             ],
         }
@@ -277,7 +348,7 @@ impl Document {
                 ]),
                 Block::Quote(vec![InlineSpan::plain(safe_message)]),
                 Block::Paragraph(vec![InlineSpan::plain(
-                    "Press 'r' to retry or 'q' to quit.",
+                    "Press 'r' to retry, 'O' to open externally, 'y' to copy URL, 'H' to go back, or 'o' to enter a new address.",
                 )]),
             ],
             links: Vec::new(),
@@ -422,7 +493,7 @@ pub(crate) fn fallback_title(url: Option<&Url>, default_label: &str) -> String {
     }
 }
 
-/// Normalizes a CLI or address-bar target into a valid `Url`.
+/// Normalizes a CLI target into a valid `Url` without search-engine fallback.
 pub fn normalize_target(raw: &str) -> Result<Url, CoreError> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {

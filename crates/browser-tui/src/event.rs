@@ -17,6 +17,7 @@ pub enum AppEvent {
         target: String,
         error: String,
     },
+    StatusNote(String),
 }
 
 #[derive(Debug)]

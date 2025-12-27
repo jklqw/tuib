@@ -1,6 +1,7 @@
 mod app;
 mod cli;
 mod event;
+mod external;
 mod logging;
 mod terminal;
 
@@ -51,7 +52,7 @@ async fn main() -> ExitCode {
     }
 
     info!(target = ?cli.target, "starting tui-browser");
-    match run_tui(client, cli.target).await {
+    match run_tui(client, cli.target, cli.search_engine).await {
         Ok(()) => {
             info!("exiting cleanly");
             ExitCode::SUCCESS
@@ -111,10 +112,18 @@ async fn load_target_or_welcome(
         .map_err(|e| e.to_string())
 }
 
-async fn run_tui(client: HttpClient, initial_target: Option<String>) -> io::Result<()> {
+async fn run_tui(
+    client: HttpClient,
+    initial_target: Option<String>,
+    search_engine: String,
+) -> io::Result<()> {
     let mut terminal = TerminalGuard::enter();
     let initial_size = terminal.size()?;
-    let mut state = AppState::new(initial_size.width, initial_size.height);
+    let mut state = AppState::with_search_engine(
+        initial_size.width,
+        initial_size.height,
+        search_engine,
+    );
     let mut events = EventLoop::new(Duration::from_millis(100));
     let mut inflight: Option<JoinHandle<()>> = None;
 
@@ -151,6 +160,7 @@ async fn run_tui(client: HttpClient, initial_target: Option<String>) -> io::Resu
                 target,
                 error,
             },
+            Event::App(AppEvent::StatusNote(note)) => Message::StatusNote(note),
         };
 
         if let Some(cmd) = update(&mut state, msg) {
@@ -193,6 +203,24 @@ fn spawn_command(
                 };
                 let _ = tx.send(Event::App(app_event));
             }));
+        }
+        Command::CopyToClipboard { text, label } => {
+            tokio::task::spawn_blocking(move || {
+                let note = match external::copy_to_clipboard(&text) {
+                    Ok(tool) => format!("{label} copied via {tool}"),
+                    Err(err) => format!("Clipboard error: {err}"),
+                };
+                let _ = tx.send(Event::App(AppEvent::StatusNote(note)));
+            });
+        }
+        Command::OpenExternal { url } => {
+            tokio::task::spawn_blocking(move || {
+                let note = match external::open_external(&url) {
+                    Ok(()) => format!("Opened externally: {url}"),
+                    Err(err) => err,
+                };
+                let _ = tx.send(Event::App(AppEvent::StatusNote(note)));
+            });
         }
     }
 }
