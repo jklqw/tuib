@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use browser_core::Document;
+use browser_core::{ChallengeInfo, Document};
 use crossterm::event::{Event as CrosstermEvent, EventStream, KeyEvent, KeyEventKind, MouseEvent};
 use futures::StreamExt;
 use tokio::{sync::mpsc, task::JoinHandle};
@@ -14,12 +14,18 @@ pub enum AppEvent {
         document: Box<Document>,
         from_cache: bool,
         revalidated: bool,
+        challenge: Option<ChallengeInfo>,
     },
     LoadFailed {
         tab_id: u64,
         request_id: u64,
         target: String,
         error: String,
+    },
+    ClipboardPasted(String),
+    VerificationApplied {
+        tab_id: u64,
+        summary: String,
     },
     StatusNote(String),
 }

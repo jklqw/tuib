@@ -1,4 +1,4 @@
-# tui-browser (v1.0.0)
+# tui-browser (v1.1.0)
 
 A lightweight, fast, keyboard-first (with optional mouse support) terminal web browser in Rust inspired by Basalt's clean three-crate architecture.
 
@@ -10,7 +10,13 @@ A lightweight, fast, keyboard-first (with optional mouse support) terminal web b
 | `crates/browser-widgets` | Reusable `ratatui` widgets with unified role-based `Theme` styling and mouse hit-testing: `unicode-width` `DocumentLayout` & `LayoutCache`, `DocumentView`, `TabBar`, collapsible `OutlinePane`, `AddressBar`, `StatusBar`, `PickerModal`, `HelpModal`, `Toast`, and Vimium link hints. |
 | `crates/browser-tui` | Binary shell: async Elm-style (TEA) event loop, panic-safe terminal & mouse lifecycle guard, `TabManager` with session restore, layered TOML config + CLI overrides, custom keybinding validation, built-in `about:*` pages, and shell-free OS handoff. |
 
-## Features (`v1.0.0`)
+## What's New in `v1.1.0`
+
+- **Better Real-World Website Compatibility (Codeforces, Classic & Modern Sites):** Horizontal `Block::NavBar` menus/breadcrumbs/language-choosers prevent vertical link stacking, multi-column tables (like Codeforces problemsets & standings) remain aligned horizontal grids with `h`/`l` panning, nested `<td><div>` cells keep clean spacing, icon links fall back to `title`/`aria-label`, same-row link hints avoid overlap, and `<sup>`/`<sub>`/`$$$...$$$` math renders cleanly.
+- **Cloudflare & Anti-Bot Verification (`V`):** Detects Cloudflare Turnstile / `cf-mitigated: challenge` / DDoS-Guard interstitials automatically. Press `O` to complete verification in your desktop browser, copy the request via DevTools **Copy as cURL** (or `Cookie:` / `cookies.txt`), press `V` -> `Ctrl+v` -> `Enter` to import clearance cookies **plus** the exact matching `User-Agent`, and reload automatically (`--import-cookies cookies.txt` also supported on CLI).
+- **First-Class GitHub Support:** Native rendering for `github.com` repositories & directory trees (`react-app.embeddedData` file table + GFM README with task lists, alerts, and syntax-tagged code), source file blobs (`rawLines` with line numbers + automatic `raw.githubusercontent.com` fallback), issues/PR discussions, and `gist.github.com`.
+
+## Features (`v1.1.0`)
 
 - **Clean HTML5 + RSS/Atom Reading:** Parses real-world HTML5, RSS 2.0, and Atom feeds into a semantic Document IR with width-aware `unicode-width` wrapping, adaptive tables, horizontal code panning, reversible **Reader Mode (`R`)**, and instant offline **View Source (`v`)**.
 - **Fast Keyboard & Mouse Navigation:** Vim-style scrolling, `Tab`/`Shift+Tab` link cycling, Vimium prefix-free link hints (`f` / `F`), interactive Address Bar (`o` / `Ctrl+l`) with search fallback, `#fragment` jumps, cached Back/Forward (`H`/`L`), and full mouse click/middle-click/wheel support (`--no-mouse` to disable).

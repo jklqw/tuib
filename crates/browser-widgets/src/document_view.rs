@@ -244,6 +244,9 @@ impl DocumentView<'_> {
             .add_modifier(Modifier::BOLD);
         let bracket_style = Style::default().fg(theme.hint_fg).bg(theme.hint_bg);
 
+        let mut last_end_by_row: std::collections::HashMap<usize, usize> =
+            std::collections::HashMap::new();
+
         for hint in self.hints {
             if !hint.label.starts_with(self.hint_typed) {
                 continue;
@@ -266,7 +269,9 @@ impl DocumentView<'_> {
             let rel_col = hint.col - skip_x;
             let badge_len = hint.label.len() + 2;
             let max_start = (inner.width as usize).saturating_sub(badge_len);
-            let draw_col = rel_col.min(max_start);
+            let min_col = last_end_by_row.get(&hint.row).copied().unwrap_or(0);
+            let draw_col = rel_col.max(min_col).min(max_start);
+            last_end_by_row.insert(hint.row, draw_col.saturating_add(badge_len));
 
             let y = inner.y + (hint.row - self.scroll_y) as u16;
             let base_x = inner.x + draw_col as u16;

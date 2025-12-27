@@ -9,7 +9,7 @@ use std::{
 use reqwest::{cookie::CookieStore, header::HeaderValue};
 use url::Url;
 
-use crate::error::CoreError;
+use crate::{challenge::NetscapeCookie, error::CoreError};
 
 const DEFAULT_MAX_COOKIES: usize = 1024;
 const DEFAULT_MAX_PER_DOMAIN: usize = 64;
@@ -383,6 +383,101 @@ impl SharedCookieJar {
             .lock()
             .map_err(|_| CoreError::Http("cookie jar lock poisoned".to_string()))?;
         jar.save_to_file(path)
+    }
+
+    /// Inserts verified browser cookies (such as `cf_clearance`) scoped to `url`'s host.
+    pub fn insert_verified_cookies(&self, url: &Url, pairs: &[(String, String)]) -> usize {
+        let Ok(mut jar) = self.inner.lock() else {
+            return 0;
+        };
+        let Some(host) = url.host_str().map(str::to_ascii_lowercase) else {
+            return 0;
+        };
+        let secure = url.scheme() == "https";
+        let now = now_unix_secs();
+        let mut inserted = 0usize;
+
+        for (name, value) in pairs {
+            if name.is_empty() || contains_control_or_sep(name) || value.chars().any(char::is_control)
+            {
+                continue;
+            }
+            // Scope clearance cookies across subdomains of the registrable host when possible.
+            let domain = registrable_cookie_domain(&host);
+            let host_only = domain == host && !domain.contains('.');
+            let expires = if name.eq_ignore_ascii_case("cf_clearance") {
+                Some(now.saturating_add(45 * 60))
+            } else {
+                None
+            };
+
+            jar.cookies
+                .retain(|c| !(c.name == *name && (c.domain == domain || c.domain == host)));
+            if jar.cookies.len() >= jar.max_cookies {
+                jar.cookies.remove(0);
+            }
+            jar.cookies.push(StoredCookie {
+                name: name.clone(),
+                value: value.clone(),
+                domain,
+                host_only,
+                path: "/".to_string(),
+                secure,
+                http_only: true,
+                expires_at_unix: expires,
+            });
+            inserted += 1;
+        }
+        inserted
+    }
+
+    /// Imports cookies parsed from a standard Netscape `cookies.txt` file.
+    pub fn import_netscape_cookies(&self, imported: &[NetscapeCookie]) -> usize {
+        let Ok(mut jar) = self.inner.lock() else {
+            return 0;
+        };
+        let now = now_unix_secs();
+        let mut count = 0usize;
+        for c in imported {
+            if c.expires_at_unix.is_some_and(|exp| now >= exp) {
+                continue;
+            }
+            if c.name.is_empty()
+                || contains_control_or_sep(&c.name)
+                || c.value.chars().any(char::is_control)
+            {
+                continue;
+            }
+            jar.cookies
+                .retain(|e| !(e.name == c.name && e.domain == c.domain && e.path == c.path));
+            if jar.cookies.len() >= jar.max_cookies {
+                jar.cookies.remove(0);
+            }
+            jar.cookies.push(StoredCookie {
+                name: c.name.clone(),
+                value: c.value.clone(),
+                domain: c.domain.clone(),
+                host_only: !c.include_subdomains,
+                path: c.path.clone(),
+                secure: c.secure,
+                http_only: false,
+                expires_at_unix: c.expires_at_unix,
+            });
+            count += 1;
+        }
+        count
+    }
+}
+
+fn registrable_cookie_domain(host: &str) -> String {
+    if host.parse::<std::net::IpAddr>().is_ok() {
+        return host.to_string();
+    }
+    let parts: Vec<&str> = host.split('.').collect();
+    if parts.len() >= 3 && parts[0] == "www" {
+        parts[1..].join(".")
+    } else {
+        host.to_string()
     }
 }
 

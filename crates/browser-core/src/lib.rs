@@ -1,10 +1,12 @@
 pub mod cache;
+pub mod challenge;
 pub mod cookies;
 pub mod document;
 pub mod error;
 pub mod export;
 pub mod feed;
 pub mod forms;
+pub mod github;
 pub mod html;
 pub mod http;
 pub mod navigation;
@@ -16,6 +18,10 @@ pub mod storage;
 pub use cache::{
     CacheConfig, CacheControl, CacheLookup, CachePolicy, CacheResponseHeaders, CacheStats,
     DEFAULT_CACHE_MAX_BYTES, DEFAULT_CACHE_MAX_ENTRIES, HttpCache,
+};
+pub use challenge::{
+    ChallengeInfo, ChallengeProvider, NetscapeCookie, VerificationPayload, detect_challenge,
+    load_netscape_cookies_file, parse_netscape_cookies, parse_verification_input,
 };
 pub use cookies::{CookieJar, SharedCookieJar, StoredCookie};
 pub use document::{
@@ -31,12 +37,16 @@ pub use forms::{
     Form, FormControlKind, FormField, FormMethod, FormSubmission, SelectOption, build_submission,
     encode_form_pairs, select_radio, toggle_checkbox,
 };
+pub use github::{
+    GitHubRoute, build_blob_document_from_raw, classify_github_url, is_github_host, raw_github_url,
+    try_parse_github_html,
+};
 pub use html::{
     DEFAULT_MAX_BLOCKS, DEFAULT_MAX_DOM_DEPTH, ParseOptions, parse_html, parse_html_with_options,
 };
 pub use http::{
     ContentType, DEFAULT_MAX_DOWNLOAD_BYTES, DEFAULT_MAX_RESPONSE_BYTES, FetchResponse, HttpClient,
-    HttpConfig, LoadResult,
+    HttpConfig, LoadResult, VerificationSummary,
 };
 pub use navigation::{
     DEFAULT_SEARCH_ENGINE_TEMPLATE, History, HistoryEntry, is_same_document_url,

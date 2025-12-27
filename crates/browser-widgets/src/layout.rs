@@ -504,6 +504,9 @@ impl<'t> LayoutBuilder<'t> {
                 self.layout_table(headers, rows);
                 self.push_blank_line();
             }
+            DocBlock::NavBar(items) => {
+                self.layout_navbar(items);
+            }
             DocBlock::FormControl { field_id } => {
                 if let Some(field) = form_fields.get(*field_id) {
                     self.layout_form_control(field);
@@ -520,6 +523,44 @@ impl<'t> LayoutBuilder<'t> {
                 self.push_blank_line();
             }
         }
+    }
+
+    fn layout_navbar(&mut self, items: &[Vec<InlineSpan>]) {
+        if items.is_empty() {
+            return;
+        }
+        let sep_style = Style::default().fg(self.theme.muted);
+        let mut pieces: Vec<StyledPiece<'_>> = Vec::new();
+        for (idx, item) in items.iter().enumerate() {
+            if item.is_empty() {
+                continue;
+            }
+            if idx > 0 && !pieces.is_empty() {
+                pieces.push(StyledPiece {
+                    text: " · ",
+                    style: sep_style,
+                    link_id: None,
+                });
+            }
+            pieces.extend(styled_pieces(
+                item,
+                Style::default().fg(self.theme.fg),
+                self.theme,
+            ));
+        }
+
+        self.wrap_pieces(
+            &pieces,
+            Prefix {
+                text: "  ",
+                style: Style::default(),
+            },
+            Prefix {
+                text: "  ",
+                style: Style::default(),
+            },
+        );
+        self.push_blank_line();
     }
 
     fn layout_form_control(&mut self, field: &FormField) {
@@ -660,23 +701,30 @@ impl<'t> LayoutBuilder<'t> {
         }
 
         let sep_overhead = 2 + col_count.saturating_sub(1) * 3; // leading "  " + " │ " between cols
-        let min_grid_width = sep_overhead + col_count * 6;
+        let min_col = 4usize;
+        let min_grid_width = sep_overhead + col_count * min_col;
 
-        // If the viewport is too narrow for a readable grid, fall back to stacked cards.
-        if min_grid_width > self.width {
+        // Fall back to stacked cards only on very narrow viewports (< 36 cols or extreme column counts).
+        if (self.width < 36 && min_grid_width > self.width) || col_count > 10 {
             self.layout_table_stacked(headers, rows, col_count);
             return;
         }
 
-        // Fit column widths to viewport when possible, capping overly wide columns proportionally.
-        let available_for_cols = self.width.saturating_sub(sep_overhead);
-        let natural_sum: usize = natural.iter().sum();
+        // Fit column widths to viewport when possible; allow modest horizontal panning (up to 160 cols)
+        // for multi-column tables like Codeforces problemsets so columns stay readable and aligned.
+        let grid_budget = self.width.max(min_grid_width.min(160));
+        let available_for_cols = grid_budget.saturating_sub(sep_overhead);
+        let capped_natural: Vec<usize> = natural.iter().map(|&w| w.min(48)).collect();
+        let natural_sum: usize = capped_natural.iter().sum();
         let col_widths: Vec<usize> = if natural_sum <= available_for_cols {
-            natural
+            capped_natural
         } else {
-            let mut widths = vec![6usize; col_count];
-            let extra_pool = available_for_cols.saturating_sub(col_count * 6);
-            let demand: Vec<usize> = natural.iter().map(|&w| w.saturating_sub(6)).collect();
+            let mut widths = vec![min_col; col_count];
+            let extra_pool = available_for_cols.saturating_sub(col_count * min_col);
+            let demand: Vec<usize> = capped_natural
+                .iter()
+                .map(|&w| w.saturating_sub(min_col))
+                .collect();
             let total_demand: usize = demand.iter().sum();
             if total_demand > 0 {
                 for i in 0..col_count {
@@ -1452,5 +1500,47 @@ mod tests {
             .find(|s| s.link_id == Some(0))
             .unwrap();
         assert_eq!(link_span.style.fg, Some(light.link));
+    }
+
+    #[test]
+    fn navbar_renders_links_horizontally_with_accurate_hit_testing() {
+        let doc = Document {
+            url: None,
+            title: "Nav".to_string(),
+            blocks: vec![Block::NavBar(vec![
+                vec![InlineSpan::link("Home", 0)],
+                vec![InlineSpan::link("Contests", 1)],
+                vec![InlineSpan::link("Problemset", 2)],
+            ])],
+            links: vec![
+                Link {
+                    id: 0,
+                    href: Url::parse("https://codeforces.com/").unwrap(),
+                    text: "Home".to_string(),
+                },
+                Link {
+                    id: 1,
+                    href: Url::parse("https://codeforces.com/contests").unwrap(),
+                    text: "Contests".to_string(),
+                },
+                Link {
+                    id: 2,
+                    href: Url::parse("https://codeforces.com/problemset").unwrap(),
+                    text: "Problemset".to_string(),
+                },
+            ],
+            headings: Vec::new(),
+            anchors: Vec::new(),
+            forms: Vec::new(),
+            form_fields: Vec::new(),
+            source_html: None,
+        };
+
+        let layout = DocumentLayout::compute(&doc, 60);
+        // All 3 links fit on a single horizontal row (row 0)!
+        assert_eq!(layout.lines.len(), 1);
+        assert!(layout.lines[0].plain_text().contains("Home · Contests · Problemset"));
+        assert_eq!(layout.link_at(0, 2), Some(0)); // "Home" starts after 2-space indent
+        assert_eq!(layout.link_at(0, 9), Some(1)); // "Contests" after " · "
     }
 }

@@ -2,6 +2,11 @@
 
 All notable milestones of `tui-browser`, organized by incremental development phase.
 
+## [1.1.0] — Website Compatibility (Codeforces), Cloudflare Verification & Native GitHub Support
+- **Horizontal NavBars & Improved Multi-Column Tables:** Added `Block::NavBar` for menus, breadcrumbs, language choosers, and pagination strips (fixing vertical link stacking on sites like Codeforces.com), improved 4–10 column grid tables with horizontal panning instead of premature vertical card collapse, fixed anchor link-ID reservation & `aria-label`/`title` icon-link fallbacks, added `<td>` nested `<div>` whitespace separation, same-row Vimium hint collision avoidance, and `<sup>`/`<sub>`/`$$$...$$$` math readability.
+- **Cloudflare & Anti-Bot Verification (`V` modal & `--import-cookies`):** Added automatic challenge detection (`cf-mitigated: challenge`, Turnstile/JS interstitials, DDoS-Guard, generic WAF) showing an actionable verification page + interactive `VerifyModal` (`V`) supporting DevTools **"Copy as cURL"** (importing both `cf_clearance` cookies AND matching per-host `User-Agent`/headers), raw `Cookie:` headers, bare tokens, `@cookies.txt` Netscape imports, and `Ctrl+v` clipboard paste.
+- **Native GitHub Support (`browser-core::github`):** Dedicated parsing for GitHub repositories & subtrees (extracting `react-app.embeddedData` file trees + `<article class="markdown-body">` READMEs with GFM task lists, alerts `[!NOTE]`/`[!WARNING]`, and `highlight-source-<lang>` code blocks), blob source files (`rawLines` + automatic `raw.githubusercontent.com` fallback), issues/PR comment threads, and gists.
+
 ## [1.0.1] — Build, Clippy & Formatting Polish
 - Derived `PartialEq, Eq` on `BookmarkStore` and `GlobalHistoryStore` so `Command` compiles cleanly.
 - Fixed `E0503` borrow-checker conflicts in `AppState::cycle_link` and `Message::OutlineJump`.

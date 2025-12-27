@@ -1,4 +1,5 @@
 use std::{
+    collections::HashMap,
     fs::{self, File},
     io::{Read, Write},
     path::{Path, PathBuf},
@@ -7,7 +8,10 @@ use std::{
 };
 
 use encoding_rs::Encoding;
-use reqwest::redirect::Policy;
+use reqwest::{
+    header::{HeaderName, HeaderValue},
+    redirect::Policy,
+};
 use url::Url;
 
 use crate::{
@@ -15,16 +19,20 @@ use crate::{
         CacheConfig, CacheControl, CacheLookup, CachePolicy, CacheResponseHeaders, CacheStats,
         HttpCache,
     },
+    challenge::{
+        ChallengeInfo, VerificationPayload, detect_challenge, load_netscape_cookies_file,
+    },
     cookies::{CookieJar, SharedCookieJar},
     document::Document,
     error::CoreError,
     export::{safe_download_filename, unique_output_path},
     feed::{looks_like_feed, parse_feed},
     forms::{FormMethod, FormSubmission},
+    github::{build_blob_document_from_raw, raw_github_url},
     html::parse_html,
 };
 
-pub const DEFAULT_USER_AGENT: &str = "tui-browser/1.0 (minimal terminal browser)";
+pub const DEFAULT_USER_AGENT: &str = "tui-browser/1.1 (minimal terminal browser)";
 pub const DEFAULT_MAX_RESPONSE_BYTES: usize = 5 * 1024 * 1024; // 5 MiB
 pub const DEFAULT_MAX_DOWNLOAD_BYTES: usize = 50 * 1024 * 1024; // 50 MiB
 
@@ -54,6 +62,19 @@ impl Default for HttpConfig {
             cookie_file: None,
         }
     }
+}
+
+#[derive(Debug, Clone, Default)]
+struct HostProfile {
+    user_agent: Option<String>,
+    extra_headers: Vec<(String, String)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerificationSummary {
+    pub host: String,
+    pub cookies_imported: usize,
+    pub user_agent_updated: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -224,13 +245,14 @@ impl FetchResponse {
     }
 }
 
-/// Parsed document paired with HTTP cache telemetry.
+/// Parsed document paired with HTTP cache and anti-bot challenge telemetry.
 #[derive(Debug, Clone)]
 pub struct LoadResult {
     pub document: Document,
     pub status: u16,
     pub from_cache: bool,
     pub revalidated: bool,
+    pub challenge: Option<ChallengeInfo>,
 }
 
 fn sniff_html_meta_charset(bytes: &[u8]) -> Option<&str> {
@@ -288,6 +310,7 @@ pub struct HttpClient {
     config: HttpConfig,
     cookies: SharedCookieJar,
     cache: Arc<Mutex<HttpCache>>,
+    host_profiles: Arc<Mutex<HashMap<String, HostProfile>>>,
 }
 
 impl HttpClient {
@@ -313,6 +336,7 @@ impl HttpClient {
             config,
             cookies,
             cache,
+            host_profiles: Arc::new(Mutex::new(HashMap::new())),
         })
     }
 
@@ -333,11 +357,106 @@ impl HttpClient {
     }
 
     pub fn clear_cookies(&self) -> usize {
+        if let Ok(mut profiles) = self.host_profiles.lock() {
+            profiles.clear();
+        }
         self.cookies.clear()
     }
 
     pub fn save_cookies(&self, path: &Path) -> Result<usize, CoreError> {
         self.cookies.save_to_file(path)
+    }
+
+    /// Imports cookies from a standard Netscape `cookies.txt` file into the active cookie jar.
+    pub fn import_netscape_cookies(&self, path: &Path) -> Result<usize, CoreError> {
+        let imported = load_netscape_cookies_file(path)?;
+        Ok(self.cookies.import_netscape_cookies(&imported))
+    }
+
+    /// Applies verification credentials (cookies + optional matching `User-Agent` and browser
+    /// headers) for `url`'s host so Cloudflare / WAF `cf_clearance` cookies are accepted.
+    pub fn apply_verification(
+        &self,
+        url: &Url,
+        payload: &VerificationPayload,
+    ) -> Result<VerificationSummary, CoreError> {
+        let host = url
+            .host_str()
+            .map(str::to_ascii_lowercase)
+            .ok_or_else(|| CoreError::InvalidUrl(url.to_string()))?;
+
+        let cookies_imported = self.cookies.insert_verified_cookies(url, &payload.cookies);
+
+        let mut user_agent_updated = false;
+        if (payload.user_agent.is_some() || !payload.extra_headers.is_empty())
+            && let Ok(mut profiles) = self.host_profiles.lock()
+        {
+            let key = profile_key(&host);
+            let entry = profiles.entry(key).or_default();
+            if let Some(ref ua) = payload.user_agent {
+                entry.user_agent = Some(ua.clone());
+                user_agent_updated = true;
+            }
+            if !payload.extra_headers.is_empty() {
+                entry.extra_headers = payload.extra_headers.clone();
+            }
+        }
+
+        if let Ok(mut cache) = self.cache.lock() {
+            cache.invalidate(url);
+        }
+
+        Ok(VerificationSummary {
+            host,
+            cookies_imported,
+            user_agent_updated,
+        })
+    }
+
+    /// Returns the active verified `User-Agent` override for `url`'s host, if set.
+    pub fn verified_user_agent_for(&self, url: &Url) -> Option<String> {
+        let host = url.host_str()?.to_ascii_lowercase();
+        let key = profile_key(&host);
+        self.host_profiles
+            .lock()
+            .ok()?
+            .get(&key)
+            .and_then(|p| p.user_agent.clone())
+    }
+
+    fn apply_browser_headers(
+        &self,
+        mut req: reqwest::RequestBuilder,
+        url: &Url,
+    ) -> reqwest::RequestBuilder {
+        req = req
+            .header(
+                reqwest::header::ACCEPT,
+                "text/html,application/xhtml+xml,application/atom+xml;q=0.9,application/rss+xml;q=0.9,text/plain;q=0.8,application/json;q=0.8,*/*;q=0.1",
+            )
+            .header(reqwest::header::ACCEPT_LANGUAGE, "en-US,en;q=0.9")
+            .header("Upgrade-Insecure-Requests", "1");
+
+        if let Some(host) = url.host_str().map(str::to_ascii_lowercase) {
+            let key = profile_key(&host);
+            if let Ok(profiles) = self.host_profiles.lock()
+                && let Some(profile) = profiles.get(&key)
+            {
+                if let Some(ref ua) = profile.user_agent {
+                    req = req.header(reqwest::header::USER_AGENT, ua);
+                }
+                for (name, val) in &profile.extra_headers {
+                    if let (Ok(hn), Ok(hv)) = (
+                        HeaderName::from_bytes(name.as_bytes()),
+                        HeaderValue::from_str(val),
+                    ) {
+                        req = req.header(hn, hv);
+                    }
+                }
+            }
+        }
+
+        req
     }
 
     /// Streams a remote `http(s)://` resource directly to `output_dir`, deriving a safe
@@ -352,8 +471,7 @@ impl HttpClient {
         }
 
         let mut response = self
-            .client
-            .get(url.as_str())
+            .apply_browser_headers(self.client.get(url.as_str()), url)
             .send()
             .await
             .map_err(|e| CoreError::Http(e.to_string()))?;
@@ -419,9 +537,8 @@ impl HttpClient {
         Ok((dest, written))
     }
 
-    /// Fetches either an `http(s)://` URL or a local `file://` URL using default cache policy.
     pub async fn fetch(&self, url: &Url) -> Result<FetchResponse, CoreError> {
-        let (resp, _, _) = self.fetch_with_policy(url, CachePolicy::Default).await?;
+        let (resp, _, _, _) = self.fetch_with_policy(url, CachePolicy::Default).await?;
         Ok(resp)
     }
 
@@ -429,15 +546,14 @@ impl HttpClient {
         &self,
         url: &Url,
         policy: CachePolicy,
-    ) -> Result<(FetchResponse, bool, bool), CoreError> {
+    ) -> Result<(FetchResponse, bool, bool, Option<ChallengeInfo>), CoreError> {
         match url.scheme() {
             "http" | "https" => self.fetch_http_cached(url, policy).await,
-            "file" => Ok((self.fetch_file(url).await?, false, false)),
+            "file" => Ok((self.fetch_file(url).await?, false, false, None)),
             other => Err(CoreError::UnsupportedScheme(other.to_string())),
         }
     }
 
-    /// Fetches a URL and parses it into a [`Document`] IR using default caching.
     pub async fn load_document(&self, url: &Url) -> Result<Document, CoreError> {
         let result = self
             .load_document_with_policy(url, CachePolicy::Default)
@@ -445,25 +561,60 @@ impl HttpClient {
         Ok(result.document)
     }
 
-    /// Fetches a URL with explicit [`CachePolicy`] and returns the parsed [`Document`] plus cache metadata.
     pub async fn load_document_with_policy(
         &self,
         url: &Url,
         policy: CachePolicy,
     ) -> Result<LoadResult, CoreError> {
-        let (response, from_cache, revalidated) = self.fetch_with_policy(url, policy).await?;
+        let (response, from_cache, revalidated, challenge) =
+            self.fetch_with_policy(url, policy).await?;
         let status = response.status;
+
+        if let Some(info) = challenge {
+            return Ok(LoadResult {
+                document: Document::challenge_page(&info),
+                status,
+                from_cache: false,
+                revalidated: false,
+                challenge: Some(info),
+            });
+        }
+
+        let final_url = response.final_url.clone();
         let document = response.into_document()?;
+
+        // If this is a GitHub blob URL and the HTML lacked embedded code lines (e.g., JS-only shell),
+        // transparently fall back to `raw.githubusercontent.com` for crisp source viewing.
+        if let Some(raw_url) = raw_github_url(&final_url)
+            && !document
+                .blocks
+                .iter()
+                .any(|b| matches!(b, crate::document::Block::CodeBlock { .. }))
+            && let Ok((raw_resp, _, _, None)) =
+                self.fetch_http_cached(&raw_url, CachePolicy::Default).await
+            && raw_resp.status == 200
+        {
+            let raw_text = raw_resp.decode_text();
+            if let Some(blob_doc) = build_blob_document_from_raw(&final_url, &raw_text) {
+                return Ok(LoadResult {
+                    document: blob_doc,
+                    status,
+                    from_cache,
+                    revalidated,
+                    challenge: None,
+                });
+            }
+        }
+
         Ok(LoadResult {
             document,
             status,
             from_cache,
             revalidated,
+            challenge: None,
         })
     }
 
-    /// Submits a serialized HTML form (`GET` query or `POST` `application/x-www-form-urlencoded`).
-    /// `POST` responses are never cached and invalidate any cached `GET` entry for the target URL.
     pub async fn submit_form(&self, submission: &FormSubmission) -> Result<LoadResult, CoreError> {
         match submission.method {
             FormMethod::Get => {
@@ -482,11 +633,9 @@ impl HttpClient {
 
                 let body = submission.body.clone().unwrap_or_default();
                 let response = self
-                    .client
-                    .post(submission.url.as_str())
-                    .header(
-                        reqwest::header::ACCEPT,
-                        "text/html,application/xhtml+xml,application/atom+xml;q=0.9,application/rss+xml;q=0.9,text/plain;q=0.8,application/json;q=0.8,*/*;q=0.1",
+                    .apply_browser_headers(
+                        self.client.post(submission.url.as_str()),
+                        &submission.url,
                     )
                     .header(
                         reqwest::header::CONTENT_TYPE,
@@ -496,14 +645,24 @@ impl HttpClient {
                     .send()
                     .await
                     .map_err(|e| CoreError::Http(e.to_string()))?;
-                let (fetched, _) = self.consume_http_response(response).await?;
+                let (fetched, _, challenge) = self.consume_http_response(response).await?;
                 let status = fetched.status;
+                if let Some(info) = challenge {
+                    return Ok(LoadResult {
+                        document: Document::challenge_page(&info),
+                        status,
+                        from_cache: false,
+                        revalidated: false,
+                        challenge: Some(info),
+                    });
+                }
                 let document = fetched.into_document()?;
                 Ok(LoadResult {
                     document,
                     status,
                     from_cache: false,
                     revalidated: false,
+                    challenge: None,
                 })
             }
         }
@@ -513,7 +672,7 @@ impl HttpClient {
         &self,
         url: &Url,
         policy: CachePolicy,
-    ) -> Result<(FetchResponse, bool, bool), CoreError> {
+    ) -> Result<(FetchResponse, bool, bool, Option<ChallengeInfo>), CoreError> {
         let lookup = self
             .cache
             .lock()
@@ -521,7 +680,7 @@ impl HttpClient {
             .unwrap_or(CacheLookup::Miss);
 
         let validators = match lookup {
-            CacheLookup::Fresh(resp) => return Ok((resp, true, false)),
+            CacheLookup::Fresh(resp) => return Ok((resp, true, false, None)),
             CacheLookup::Revalidate {
                 response,
                 etag,
@@ -530,10 +689,7 @@ impl HttpClient {
             CacheLookup::Miss => None,
         };
 
-        let mut req = self.client.get(url.as_str()).header(
-            reqwest::header::ACCEPT,
-            "text/html,application/xhtml+xml,application/atom+xml;q=0.9,application/rss+xml;q=0.9,text/plain;q=0.8,application/json;q=0.8,*/*;q=0.1",
-        );
+        let mut req = self.apply_browser_headers(self.client.get(url.as_str()), url);
 
         if let Some((_, ref etag, ref last_modified)) = validators {
             if let Some(tag) = etag {
@@ -559,27 +715,30 @@ impl HttpClient {
                 .ok()
                 .and_then(|mut c| c.refresh_not_modified(url, &hdrs))
                 .unwrap_or(cached_fallback);
-            return Ok((refreshed, true, true));
+            return Ok((refreshed, true, true, None));
         }
 
-        let (fetched, cache_headers) = self.consume_http_response(response).await?;
-        if let Ok(mut cache) = self.cache.lock() {
+        let (fetched, cache_headers, challenge) = self.consume_http_response(response).await?;
+        if challenge.is_none()
+            && let Ok(mut cache) = self.cache.lock()
+        {
             cache.store(url, &fetched, &cache_headers);
             if fetched.final_url != *url {
                 cache.store(&fetched.final_url, &fetched, &cache_headers);
             }
         }
 
-        Ok((fetched, false, false))
+        Ok((fetched, false, false, challenge))
     }
 
     async fn consume_http_response(
         &self,
         mut response: reqwest::Response,
-    ) -> Result<(FetchResponse, CacheResponseHeaders), CoreError> {
+    ) -> Result<(FetchResponse, CacheResponseHeaders, Option<ChallengeInfo>), CoreError> {
         let status = response.status().as_u16();
         let final_url = response.url().clone();
-        let cache_headers = extract_cache_headers(response.headers());
+        let resp_headers = response.headers().clone();
+        let cache_headers = extract_cache_headers(&resp_headers);
 
         if let Some(len) = response.content_length()
             && len as usize > self.config.max_response_bytes
@@ -589,8 +748,7 @@ impl HttpClient {
             });
         }
 
-        let content_type_header = response
-            .headers()
+        let content_type_header = resp_headers
             .get(reqwest::header::CONTENT_TYPE)
             .and_then(|v| v.to_str().ok())
             .map(str::to_string);
@@ -609,10 +767,11 @@ impl HttpClient {
             bytes.extend_from_slice(&chunk);
         }
 
+        let challenge = detect_challenge(status, &resp_headers, &bytes, &final_url);
         let (content_type, charset) =
             ContentType::from_header_and_bytes(content_type_header.as_deref(), &bytes);
 
-        if status >= 400 && content_type != ContentType::Html {
+        if challenge.is_none() && status >= 400 && content_type != ContentType::Html {
             return Err(CoreError::HttpStatus {
                 status,
                 url: final_url.to_string(),
@@ -628,6 +787,7 @@ impl HttpClient {
                 bytes,
             },
             cache_headers,
+            challenge,
         ))
     }
 
@@ -662,6 +822,10 @@ impl HttpClient {
             bytes,
         })
     }
+}
+
+fn profile_key(host: &str) -> String {
+    host.strip_prefix("www.").unwrap_or(host).to_string()
 }
 
 #[cfg(test)]

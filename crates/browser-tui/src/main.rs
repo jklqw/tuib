@@ -11,8 +11,8 @@ use std::{collections::HashMap, io, path::PathBuf, process::ExitCode, time::Dura
 
 use browser_core::{
     BookmarkStore, CacheConfig, Document, ExportFormat, GlobalHistoryStore, HttpClient, HttpConfig,
-    SessionSnapshot, export_document, normalize_target, sanitize_filename, unique_output_path,
-    write_export_file,
+    SessionSnapshot, export_document, normalize_target, parse_verification_input,
+    sanitize_filename, unique_output_path, write_export_file,
 };
 use browser_widgets::{DocumentLayout, Theme, ThemePreset, ToastLevel};
 use clap::Parser;
@@ -119,6 +119,16 @@ async fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+
+    if let Some(ref import_path) = cli.import_cookies {
+        match client.import_netscape_cookies(import_path) {
+            Ok(count) => info!(count, path = %import_path.display(), "imported Netscape cookies"),
+            Err(err) => startup_warnings.push(format!(
+                "Failed to import cookies from {}: {err}",
+                import_path.display()
+            )),
+        }
+    }
 
     if cli.dump {
         return run_dump(&client, initial_target, cli.reader).await;
@@ -387,12 +397,14 @@ async fn run_tui(
                 document,
                 from_cache,
                 revalidated,
+                challenge,
             }) => Message::PageLoaded {
                 tab_id,
                 request_id,
                 document,
                 from_cache,
                 revalidated,
+                challenge,
             },
             Event::App(AppEvent::LoadFailed {
                 tab_id,
@@ -405,6 +417,10 @@ async fn run_tui(
                 target,
                 error,
             },
+            Event::App(AppEvent::ClipboardPasted(text)) => Message::VerifyClipboardLoaded(text),
+            Event::App(AppEvent::VerificationApplied { tab_id, summary }) => {
+                Message::VerificationApplied { tab_id, summary }
+            }
             Event::App(AppEvent::StatusNote(note)) => Message::StatusNote(note),
         };
 
@@ -464,6 +480,7 @@ fn spawn_command(
                         document: Box::new(res.document),
                         from_cache: res.from_cache,
                         revalidated: res.revalidated,
+                        challenge: res.challenge,
                     },
                     Err(err) => AppEvent::LoadFailed {
                         tab_id,
@@ -502,6 +519,7 @@ fn spawn_command(
                         document: Box::new(res.document),
                         from_cache: res.from_cache,
                         revalidated: res.revalidated,
+                        challenge: res.challenge,
                     },
                     Err(err) => AppEvent::LoadFailed {
                         tab_id,
@@ -587,6 +605,61 @@ fn spawn_command(
                     Err(err) => format!("Clipboard error: {err}"),
                 };
                 let _ = tx.send(Event::App(AppEvent::StatusNote(note)));
+            });
+        }
+        Command::PasteClipboard => {
+            tokio::task::spawn_blocking(move || match external::paste_from_clipboard() {
+                Ok(text) => {
+                    let _ = tx.send(Event::App(AppEvent::ClipboardPasted(text)));
+                }
+                Err(err) => {
+                    let _ = tx.send(Event::App(AppEvent::StatusNote(format!(
+                        "Clipboard error: {err}"
+                    ))));
+                }
+            });
+        }
+        Command::ApplyVerification {
+            tab_id,
+            url,
+            raw_input,
+        } => {
+            let client = client.clone();
+            tokio::task::spawn_blocking(move || {
+                let event = if let Some(path_str) = raw_input.strip_prefix('@') {
+                    let path = PathBuf::from(path_str.trim());
+                    match client.import_netscape_cookies(&path) {
+                        Ok(count) => AppEvent::VerificationApplied {
+                            tab_id,
+                            summary: format!(
+                                "Imported {count} cookie(s) from {} — reloading",
+                                path.display()
+                            ),
+                        },
+                        Err(err) => AppEvent::StatusNote(format!("Cookie import error: {err}")),
+                    }
+                } else {
+                    match parse_verification_input(&raw_input)
+                        .and_then(|payload| client.apply_verification(&url, &payload))
+                    {
+                        Ok(summary) => {
+                            let ua_note = if summary.user_agent_updated {
+                                " + matched User-Agent"
+                            } else {
+                                ""
+                            };
+                            AppEvent::VerificationApplied {
+                                tab_id,
+                                summary: format!(
+                                    "Verified {} ({} cookie(s){ua_note}) — reloading",
+                                    summary.host, summary.cookies_imported
+                                ),
+                            }
+                        }
+                        Err(err) => AppEvent::StatusNote(format!("Verification error: {err}")),
+                    }
+                };
+                let _ = tx.send(Event::App(event));
             });
         }
         Command::OpenExternal { url } => {

@@ -1,11 +1,11 @@
 use browser_core::{
-    BookmarkStore, CachePolicy, Document, ExportFormat, FormControlKind, FormSubmission,
-    GlobalHistoryStore, SessionSnapshot, build_submission, is_same_document_url,
+    BookmarkStore, CachePolicy, ChallengeInfo, Document, ExportFormat, FormControlKind,
+    FormSubmission, GlobalHistoryStore, SessionSnapshot, build_submission, is_same_document_url,
     resolve_address_input, select_radio, toggle_checkbox,
 };
 use browser_widgets::{
     AddressBar, AddressBarHit, DocumentView, HelpModal, HintMatch, LinkHint, OutlinePane,
-    PickerItem, PickerModal, StatusBar, TabBar, Theme, ThemePreset, Toast, ToastLevel,
+    PickerItem, PickerModal, StatusBar, TabBar, Theme, ThemePreset, Toast, ToastLevel, VerifyModal,
     generate_visible_hints, match_hints,
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
@@ -61,6 +61,11 @@ pub struct PickerState {
     pub selected: usize,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct VerifyState {
+    pub buffer: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToastState {
     pub message: String,
@@ -77,6 +82,7 @@ pub enum Mode {
     FormInput { field_id: usize },
     Picker { kind: PickerKind },
     Help { scroll: usize },
+    Verify,
 }
 
 impl Mode {
@@ -102,6 +108,7 @@ impl Mode {
                 kind: PickerKind::History,
             } => "HISTORY",
             Mode::Help { .. } => "HELP",
+            Mode::Verify => "VERIFY",
         }
     }
 
@@ -117,6 +124,7 @@ impl Mode {
             Mode::FormInput { .. } => Color::Green,
             Mode::Picker { .. } => Color::LightMagenta,
             Mode::Help { .. } => Color::LightCyan,
+            Mode::Verify => Color::Yellow,
         }
     }
 }
@@ -251,6 +259,12 @@ pub enum Command {
     DownloadUrl {
         url: Url,
     },
+    PasteClipboard,
+    ApplyVerification {
+        tab_id: u64,
+        url: Url,
+        raw_input: String,
+    },
 }
 
 #[derive(Debug)]
@@ -357,6 +371,20 @@ pub enum Message {
         col: u16,
         row: u16,
     },
+    // Service Verification (Cloudflare / WAF — Phase 9)
+    OpenVerifyModal,
+    VerifyChar(char),
+    VerifyBackspace,
+    VerifyClear,
+    VerifyPasteClipboard,
+    VerifyClipboardLoaded(String),
+    VerifyOpenBrowser,
+    VerifySubmit,
+    VerifyClose,
+    VerificationApplied {
+        tab_id: u64,
+        summary: String,
+    },
     // Help & Theme (Phase 6)
     OpenHelp,
     HelpScrollDown(usize),
@@ -382,6 +410,7 @@ pub enum Message {
         document: Box<Document>,
         from_cache: bool,
         revalidated: bool,
+        challenge: Option<ChallengeInfo>,
     },
     LoadFailed {
         tab_id: u64,
@@ -405,6 +434,7 @@ pub struct AppState {
     pub address_input: AddressInputState,
     pub link_hints: LinkHintsState,
     pub picker: PickerState,
+    pub verify: VerifyState,
     pub bookmarks: BookmarkStore,
     pub global_history: GlobalHistoryStore,
     pub record_global_history: bool,
@@ -464,6 +494,7 @@ impl AppState {
             address_input: AddressInputState::default(),
             link_hints: LinkHintsState::default(),
             picker: PickerState::default(),
+            verify: VerifyState::default(),
             bookmarks,
             global_history,
             record_global_history,
@@ -1062,6 +1093,7 @@ pub fn map_key(state: &AppState, key: KeyEvent) -> Message {
         Mode::FormInput { .. } => map_form_input_key(key),
         Mode::Picker { .. } => map_picker_key(key),
         Mode::Help { .. } => map_help_key(key),
+        Mode::Verify => map_verify_key(key),
         Mode::Normal => match state.focus {
             FocusTarget::Outline => map_outline_key(state, key),
             FocusTarget::Document => map_document_key(state, key),
@@ -1156,6 +1188,25 @@ fn map_form_input_key(key: KeyEvent) -> Message {
     }
 }
 
+fn map_verify_key(key: KeyEvent) -> Message {
+    if key.modifiers.contains(KeyModifiers::CONTROL) {
+        return match key.code {
+            KeyCode::Char('v') | KeyCode::Char('p') => Message::VerifyPasteClipboard,
+            KeyCode::Char('o') => Message::VerifyOpenBrowser,
+            KeyCode::Char('u') => Message::VerifyClear,
+            _ => Message::Noop,
+        };
+    }
+
+    match key.code {
+        KeyCode::Esc => Message::VerifyClose,
+        KeyCode::Enter => Message::VerifySubmit,
+        KeyCode::Backspace => Message::VerifyBackspace,
+        KeyCode::Char(c) => Message::VerifyChar(c),
+        _ => Message::Noop,
+    }
+}
+
 fn map_help_key(key: KeyEvent) -> Message {
     match key.code {
         KeyCode::Esc | KeyCode::Char('?') | KeyCode::Char('q') => Message::HelpClose,
@@ -1185,6 +1236,7 @@ fn action_to_message(action: BindableAction) -> Message {
         BindableAction::ExportPlainText => Message::ExportPlainText,
         BindableAction::DownloadTarget => Message::DownloadTarget,
         BindableAction::ToggleViewSource => Message::ToggleViewSource,
+        BindableAction::OpenVerify => Message::OpenVerifyModal,
     }
 }
 
@@ -1363,6 +1415,7 @@ fn map_document_key(state: &AppState, key: KeyEvent) -> Message {
         KeyCode::Char('N') => Message::SearchPrev,
         KeyCode::Char('R') => Message::ToggleReaderMode,
         KeyCode::Char('v') => Message::ToggleViewSource,
+        KeyCode::Char('V') => Message::OpenVerifyModal,
         KeyCode::Char('H') => Message::HistoryBack,
         KeyCode::Char('L') => Message::HistoryForward,
         KeyCode::Char('y') => Message::CopyCurrentUrl,
@@ -2180,6 +2233,19 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
         Message::MouseClick { col, row } => {
             let frame_area = Rect::new(0, 0, state.terminal_width, state.terminal_height);
 
+            // 0. Floating Verify modal intercepts clicks.
+            if state.mode == Mode::Verify {
+                let modal = VerifyModal::modal_rect(frame_area);
+                let inside = col >= modal.x
+                    && col < modal.x.saturating_add(modal.width)
+                    && row >= modal.y
+                    && row < modal.y.saturating_add(modal.height);
+                if !inside {
+                    state.mode = Mode::Normal;
+                }
+                return None;
+            }
+
             // 1. Floating Help modal intercepts clicks.
             if matches!(state.mode, Mode::Help { .. }) {
                 let modal = HelpModal::modal_rect(frame_area);
@@ -2397,6 +2463,104 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
                 return update(state, Message::OutlineDown);
             }
             update(state, Message::ScrollDown(3))
+        }
+        // ==================== Service Verification (Phase 9) ====================
+        Message::OpenVerifyModal => {
+            if state
+                .tabs
+                .active()
+                .current_url
+                .as_ref()
+                .is_none_or(|u| !matches!(u.scheme(), "http" | "https"))
+            {
+                let msg = "Verification applies to http(s):// pages".to_string();
+                state.status_message = msg.clone();
+                state.push_toast(msg, ToastLevel::Info);
+                return None;
+            }
+            state.verify.buffer.clear();
+            state.mode = Mode::Verify;
+            None
+        }
+        Message::VerifyChar(c) => {
+            state.verify.buffer.push(c);
+            None
+        }
+        Message::VerifyBackspace => {
+            state.verify.buffer.pop();
+            None
+        }
+        Message::VerifyClear => {
+            state.verify.buffer.clear();
+            None
+        }
+        Message::VerifyPasteClipboard => Some(Command::PasteClipboard),
+        Message::VerifyClipboardLoaded(text) => {
+            if state.mode == Mode::Verify {
+                state.verify.buffer = text;
+                state.push_toast(
+                    format!(
+                        "Pasted {} chars from clipboard — press Enter to apply",
+                        state.verify.buffer.chars().count()
+                    ),
+                    ToastLevel::Info,
+                );
+            }
+            None
+        }
+        Message::VerifyOpenBrowser => {
+            let target = state.tabs.active().address.clone();
+            if target.starts_with("http://") || target.starts_with("https://") {
+                Some(Command::OpenExternal { url: target })
+            } else {
+                None
+            }
+        }
+        Message::VerifySubmit => {
+            let raw_input = state.verify.buffer.trim().to_string();
+            state.mode = Mode::Normal;
+            if raw_input.is_empty() {
+                state.status_message = "Verification cancelled (empty input)".to_string();
+                return None;
+            }
+            let tab = state.tabs.active();
+            let Some(url) = tab.current_url.clone() else {
+                return None;
+            };
+            let tab_id = tab.id;
+            state.status_message = "Applying verification credentials...".to_string();
+            Some(Command::ApplyVerification {
+                tab_id,
+                url,
+                raw_input,
+            })
+        }
+        Message::VerifyClose => {
+            state.mode = Mode::Normal;
+            state.status_message = "Closed verification modal".to_string();
+            None
+        }
+        Message::VerificationApplied { tab_id, summary } => {
+            state.status_message = summary.clone();
+            state.push_toast(summary, ToastLevel::Success);
+            let url = state
+                .tabs
+                .find_by_id_mut(tab_id)
+                .and_then(|t| t.current_url.clone());
+            if let Some(url) = url
+                && let Some(tab) = state.tabs.find_by_id_mut(tab_id)
+            {
+                tab.active_request_id = tab.active_request_id.wrapping_add(1);
+                let request_id = tab.active_request_id;
+                tab.loading = true;
+                return Some(Command::Fetch {
+                    tab_id,
+                    request_id,
+                    url,
+                    cache_policy: CachePolicy::Reload,
+                });
+            }
+            None
         }
         // ==================== Help & Theme (Phase 6) ====================
         Message::OpenHelp => {
@@ -2627,6 +2791,7 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
             document,
             from_cache,
             revalidated,
+            challenge,
         } => {
             let vw = state.viewport_width;
             let vh = state.viewport_height;
@@ -2679,9 +2844,19 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
             }
             tab.loading = false;
             if is_active {
-                state.status_message = status;
+                if let Some(ref info) = challenge {
+                    let msg = format!(
+                        "{} challenge ({}) — press 'O' to verify in browser, then 'V' to paste cURL/cookies",
+                        info.provider.name(),
+                        info.status
+                    );
+                    state.status_message = msg.clone();
+                    state.push_toast(msg, ToastLevel::Warning);
+                } else {
+                    state.status_message = status;
+                }
             }
-            if state.record_global_history
+            if challenge.is_none() && state.record_global_history
                 && let Some(ref url) = final_url
                 && matches!(url.scheme(), "http" | "https")
                 && state.global_history.record_visit(url.as_str(), &title)
@@ -2942,6 +3117,21 @@ pub fn view(frame: &mut Frame, state: &AppState) {
         );
     }
 
+    if state.mode == Mode::Verify {
+        let host = state
+            .tabs
+            .active()
+            .current_url
+            .as_ref()
+            .and_then(|u| u.host_str())
+            .unwrap_or("site");
+        let modal = VerifyModal::new(host, &state.verify.buffer, &state.theme);
+        if let Some((cx, cy)) = modal.cursor_position(frame.area()) {
+            frame.set_cursor_position((cx, cy));
+        }
+        frame.render_widget(modal, frame.area());
+    }
+
     if let Some(ref toast) = state.toast {
         frame.render_widget(
             Toast::new(&toast.message, toast.level, &state.theme),
@@ -3072,6 +3262,7 @@ mod tests {
                 document: Box::new(doc),
                 from_cache: false,
                 revalidated: false,
+                challenge: None,
             },
         );
 
@@ -3144,6 +3335,7 @@ mod tests {
                 document: Box::new(doc),
                 from_cache: false,
                 revalidated: false,
+                challenge: None,
             },
         );
 
@@ -3230,6 +3422,7 @@ mod tests {
                 document: Box::new(doc_a),
                 from_cache: true,
                 revalidated: false,
+                challenge: None,
             },
         );
         assert!(state.status_message.contains("[cached]"));
@@ -3291,6 +3484,7 @@ mod tests {
                 document: Box::new(doc),
                 from_cache: false,
                 revalidated: false,
+                challenge: None,
             },
         );
         assert!(matches!(persist_hist, Some(Command::PersistHistory(_))));
@@ -3524,6 +3718,7 @@ mod tests {
                 document: Box::new(doc),
                 from_cache: false,
                 revalidated: false,
+                challenge: None,
             },
         );
         let v_key = map_key(&state, key(KeyCode::Char('v')));
@@ -3550,5 +3745,81 @@ mod tests {
 
         assert!(update(&mut state, Message::Navigate("about:about".into())).is_none());
         assert_eq!(state.tabs.active().title(), "About tui-browser");
+    }
+
+    #[test]
+    fn cloudflare_challenge_triggers_toast_and_verify_modal_reloads_after_apply() {
+        let mut state = AppState::new(100, 24);
+        let url = Url::parse("https://codeforces.com/problemset").unwrap();
+        let cmd = update(&mut state, Message::Navigate(url.to_string())).unwrap();
+        let Command::Fetch {
+            tab_id, request_id, ..
+        } = cmd
+        else {
+            panic!("expected fetch");
+        };
+
+        let info = ChallengeInfo {
+            provider: browser_core::ChallengeProvider::Cloudflare,
+            status: 403,
+            url: url.clone(),
+            ray_id: Some("abc-LHR".to_string()),
+            detail: "Cloudflare challenge".to_string(),
+        };
+        let doc = Document::challenge_page(&info);
+        update(
+            &mut state,
+            Message::PageLoaded {
+                tab_id,
+                request_id,
+                document: Box::new(doc),
+                from_cache: false,
+                revalidated: false,
+                challenge: Some(info),
+            },
+        );
+        assert!(state.toast.is_some());
+        assert!(state.status_message.contains("Cloudflare"));
+
+        // Press `V` to open Verify modal, paste clipboard, submit -> ApplyVerification
+        let v_key = map_key(&state, key(KeyCode::Char('V')));
+        update(&mut state, v_key);
+        assert_eq!(state.mode, Mode::Verify);
+
+        let paste_cmd = update(
+            &mut state,
+            map_key(
+                &state,
+                KeyEvent::new(KeyCode::Char('v'), KeyModifiers::CONTROL),
+            ),
+        );
+        assert_eq!(paste_cmd, Some(Command::PasteClipboard));
+
+        update(
+            &mut state,
+            Message::VerifyClipboardLoaded("cf_clearance=tok123".to_string()),
+        );
+        let apply_cmd = update(&mut state, map_key(&state, key(KeyCode::Enter)));
+        assert_eq!(state.mode, Mode::Normal);
+        assert!(matches!(
+            apply_cmd,
+            Some(Command::ApplyVerification { raw_input, .. }) if raw_input == "cf_clearance=tok123"
+        ));
+
+        // After worker confirms VerificationApplied -> automatically reloads tab with CachePolicy::Reload
+        let reload_cmd = update(
+            &mut state,
+            Message::VerificationApplied {
+                tab_id,
+                summary: "Verified codeforces.com".to_string(),
+            },
+        );
+        assert!(matches!(
+            reload_cmd,
+            Some(Command::Fetch {
+                cache_policy: CachePolicy::Reload,
+                ..
+            })
+        ));
     }
 }

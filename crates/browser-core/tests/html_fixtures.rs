@@ -426,3 +426,94 @@ fn caps_enormous_documents_and_strips_advanced_terminal_injections() {
     assert!(!summary.contains('\u{009b}'));
     assert!(!summary.contains('\u{202e}'));
 }
+
+#[test]
+fn codeforces_menus_render_horizontally_and_table_cells_keep_spacing() {
+    let url = Url::parse("https://codeforces.com/problemset").unwrap();
+    let doc = parse_html(&fixture("codeforces_problemset.html"), Some(&url));
+
+    // Top menu & language chooser become horizontal NavBars instead of vertical bullet lists.
+    let nav_count = doc
+        .blocks
+        .iter()
+        .filter(|b| matches!(b, Block::NavBar(_)))
+        .count();
+    assert!(nav_count >= 2, "expected horizontal NavBars for Codeforces");
+
+    // Every span.link_id must point to a valid Link with matching id.
+    for (idx, link) in doc.links.iter().enumerate() {
+        assert_eq!(link.id, idx);
+    }
+
+    // Problem title + tags in nested <td><div>s must be cleanly separated by whitespace.
+    let summary = doc.debug_summary();
+    assert!(summary.contains("In English"));
+    assert!(summary.contains("Watermelon"));
+    let table = doc
+        .blocks
+        .iter()
+        .find_map(|b| match b {
+            Block::Table { rows, .. } => Some(rows),
+            _ => None,
+        })
+        .expect("expected problems table");
+    let cell_text = flatten_spans(&table[0][1]);
+    assert!(
+        cell_text.contains("Watermelon brute force"),
+        "expected space between title and tags, got: {cell_text}"
+    );
+
+    // Codeforces problem math & sup/sub formatting
+    let p_url = Url::parse("https://codeforces.com/problemset/problem/4/A").unwrap();
+    let p_doc = parse_html(&fixture("codeforces_problem.html"), Some(&p_url));
+    let p_sum = p_doc.debug_summary();
+    assert!(p_sum.contains("1 ≤ w ≤ 100"));
+    assert!(p_sum.contains("w ≠ 2"));
+    assert!(p_sum.contains("2^(30)"));
+    assert!(p_sum.contains("a_i"));
+}
+
+#[test]
+fn github_repo_blob_and_issue_pages_extract_cleanly() {
+    let repo_url = Url::parse("https://github.com/erikjuhani/basalt").unwrap();
+    let repo_doc = parse_html(&fixture("github_repo.html"), Some(&repo_url));
+    assert_eq!(repo_doc.title, "erikjuhani/basalt");
+    let summary = repo_doc.debug_summary();
+    assert!(!summary.contains("Skip to content"));
+    assert!(summary.contains("basalt-core/"));
+    assert!(summary.contains("[NOTE]"));
+    assert!(summary.contains("[x] Three-crate architecture"));
+    assert!(
+        repo_doc
+            .blocks
+            .iter()
+            .any(|b| matches!(b, Block::CodeBlock { lang: Some(l), .. } if l == "rust"))
+    );
+
+    let blob_url = Url::parse("https://github.com/erikjuhani/basalt/blob/main/Cargo.toml").unwrap();
+    let blob_doc = parse_html(&fixture("github_blob.html"), Some(&blob_url));
+    let code = blob_doc
+        .blocks
+        .iter()
+        .find_map(|b| match b {
+            Block::CodeBlock { lang, content } => Some((lang.as_deref(), content.as_str())),
+            _ => None,
+        })
+        .expect("expected blob CodeBlock");
+    assert_eq!(code.0, Some("toml"));
+    assert!(code.1.contains("1 | [workspace]"));
+    assert!(
+        blob_doc
+            .links
+            .iter()
+            .any(|l| l.href.as_str() == "https://raw.githubusercontent.com/erikjuhani/basalt/main/Cargo.toml")
+    );
+
+    let issue_url = Url::parse("https://github.com/erikjuhani/basalt/issues/42").unwrap();
+    let issue_doc = parse_html(&fixture("github_issue.html"), Some(&issue_url));
+    let issue_sum = issue_doc.debug_summary();
+    assert!(issue_sum.contains("Add outline pane"));
+    assert!(issue_sum.contains("State: Open"));
+    assert!(issue_sum.contains("collapsible heading outline sidebar"));
+    assert!(issue_sum.contains("Implemented in basalt-widgets!"));
+}

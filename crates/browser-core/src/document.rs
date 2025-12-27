@@ -2,6 +2,7 @@ use std::path::Path;
 use url::Url;
 
 use crate::{
+    challenge::ChallengeInfo,
     error::CoreError,
     forms::{Form, FormControlKind, FormField, FormMethod},
     reader::extract_reader_document,
@@ -95,6 +96,8 @@ pub enum Block {
         headers: Vec<Vec<InlineSpan>>,
         rows: Vec<Vec<Vec<InlineSpan>>>,
     },
+    /// Compact horizontal bar of links/tabs/breadcrumbs (rendered inline with ` · ` separators).
+    NavBar(Vec<Vec<InlineSpan>>),
     FormControl {
         field_id: usize,
     },
@@ -206,7 +209,7 @@ impl Document {
                     fragment: Some("top".to_string()),
                 },
                 Block::Paragraph(vec![
-                    InlineSpan::bold("v1.0.0 ready: "), InlineSpan::plain("minimal three-crate TUI browser with HTML5/forms, RSS/Atom feeds, Reader Mode ("), InlineSpan::code("R"), InlineSpan::plain("), View Source ("), InlineSpan::code("v"), InlineSpan::plain("), tabs, outline pane, mouse support, cookies/LRU cache, bookmarks/history, Markdown export, and themes."),
+                    InlineSpan::bold("v1.1.0 ready: "), InlineSpan::plain("horizontal nav bars & Codeforces-friendly tables/math, Cloudflare verification modal ("), InlineSpan::code("V"), InlineSpan::plain("), native GitHub repo/blob/issue/GFM rendering, RSS/Atom feeds, Reader Mode ("), InlineSpan::code("R"), InlineSpan::plain("), View Source ("), InlineSpan::code("v"), InlineSpan::plain("), and mouse support."),
                 ]),
                 Block::FormControl { field_id: 0 },
                 Block::FormControl { field_id: 1 },
@@ -586,6 +589,104 @@ impl Document {
         }
     }
 
+    /// Actionable verification page shown when Cloudflare or another WAF challenges a request.
+    pub fn challenge_page(info: &ChallengeInfo) -> Self {
+        let host = info.url.host_str().unwrap_or("site").to_string();
+        let mut blocks = vec![
+            Block::Heading {
+                level: 1,
+                spans: vec![InlineSpan::plain(format!(
+                    "{} Verification Required ({})",
+                    info.provider.name(),
+                    info.status
+                ))],
+                fragment: Some("top".to_string()),
+            },
+            Block::Paragraph(vec![
+                InlineSpan::bold("URL: "),
+                InlineSpan::code(sanitize_terminal_text(info.url.as_str())),
+            ]),
+            Block::Quote(vec![InlineSpan::plain(sanitize_terminal_text(&info.detail))]),
+        ];
+
+        if let Some(ref ray) = info.ray_id {
+            blocks.push(Block::Paragraph(vec![
+                InlineSpan::bold("Ray ID: "),
+                InlineSpan::code(sanitize_terminal_text(ray)),
+            ]));
+        }
+
+        blocks.push(Block::Heading {
+            level: 2,
+            spans: vec![InlineSpan::plain(format!(
+                "How to Verify {host} in 3 Quick Steps"
+            ))],
+            fragment: Some("verify".to_string()),
+        });
+        blocks.push(Block::List {
+            ordered: true,
+            items: vec![
+                vec![
+                    InlineSpan::plain("Press "),
+                    InlineSpan::code("O"),
+                    InlineSpan::plain(
+                        " to open this page in your desktop browser and complete the verification checkbox.",
+                    ),
+                ],
+                vec![
+                    InlineSpan::plain(
+                        "In browser DevTools (Network tab), right-click the verified request and choose ",
+                    ),
+                    InlineSpan::bold("Copy as cURL"),
+                    InlineSpan::plain(" (or copy the "),
+                    InlineSpan::code("cf_clearance"),
+                    InlineSpan::plain(" cookie / export "),
+                    InlineSpan::code("cookies.txt"),
+                    InlineSpan::plain(")."),
+                ],
+                vec![
+                    InlineSpan::plain("Press "),
+                    InlineSpan::code("V"),
+                    InlineSpan::plain(" here to open the Verification modal, press "),
+                    InlineSpan::code("Ctrl+v"),
+                    InlineSpan::plain(" to paste from clipboard, and press "),
+                    InlineSpan::code("Enter"),
+                    InlineSpan::plain(
+                        " — tui-browser imports your clearance cookies + matching User-Agent and reloads automatically.",
+                    ),
+                ],
+            ],
+        });
+
+        Self {
+            url: Some(info.url.clone()),
+            title: format!("Verify: {host}"),
+            blocks,
+            links: Vec::new(),
+            headings: vec![
+                Heading {
+                    level: 1,
+                    text: format!("{} Verification Required", info.provider.name()),
+                    block_index: 0,
+                    fragment: Some("top".to_string()),
+                },
+                Heading {
+                    level: 2,
+                    text: format!("How to Verify {host}"),
+                    block_index: if info.ray_id.is_some() { 4 } else { 3 },
+                    fragment: Some("verify".to_string()),
+                },
+            ],
+            anchors: vec![Anchor {
+                id: "top".to_string(),
+                block_index: 0,
+            }],
+            forms: Vec::new(),
+            form_fields: Vec::new(),
+            source_html: None,
+        }
+    }
+
     pub fn error_page(target: &str, message: &str) -> Self {
         let safe_target = sanitize_terminal_text(target);
         let safe_message = sanitize_terminal_text(message);
@@ -699,6 +800,14 @@ impl Document {
                         headers.len(),
                         rows.len()
                     ));
+                }
+                Block::NavBar(items) => {
+                    let joined = items
+                        .iter()
+                        .map(|spans| flatten_spans(spans))
+                        .collect::<Vec<_>>()
+                        .join(" · ");
+                    out.push_str(&format!("  [{idx}] NAV: {joined}\n"));
                 }
                 Block::FormControl { field_id } => {
                     if let Some(f) = self.form_fields.get(*field_id) {

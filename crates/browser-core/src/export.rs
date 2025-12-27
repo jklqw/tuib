@@ -123,6 +123,15 @@ pub fn to_markdown(doc: &Document) -> String {
                 }
                 out.push('\n');
             }
+            Block::NavBar(items) => {
+                let joined = items
+                    .iter()
+                    .map(|spans| render_spans_markdown(spans, &doc.links))
+                    .collect::<Vec<_>>()
+                    .join(" · ");
+                out.push_str(&joined);
+                out.push_str("\n\n");
+            }
             Block::FormControl { field_id } => {
                 if let Some(field) = doc.form_fields.get(*field_id)
                     && field.kind.is_visible()
@@ -217,6 +226,15 @@ pub fn to_plain_text(doc: &Document) -> String {
                     out.push('\n');
                 }
                 out.push('\n');
+            }
+            Block::NavBar(items) => {
+                let joined = items
+                    .iter()
+                    .map(|spans| render_spans_plain(spans, true))
+                    .collect::<Vec<_>>()
+                    .join(" | ");
+                out.push_str(&joined);
+                out.push_str("\n\n");
             }
             Block::FormControl { .. } => {}
             Block::Rule => {

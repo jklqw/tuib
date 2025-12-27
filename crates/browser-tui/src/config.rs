@@ -29,6 +29,7 @@ pub enum BindableAction {
     ExportPlainText,
     DownloadTarget,
     ToggleViewSource,
+    OpenVerify,
 }
 
 impl BindableAction {
@@ -50,6 +51,7 @@ impl BindableAction {
             BindableAction::ExportPlainText => "Export page as Plain Text",
             BindableAction::DownloadTarget => "Download focused link or page",
             BindableAction::ToggleViewSource => "Toggle HTML/XML View Source",
+            BindableAction::OpenVerify => "Open Cloudflare / WAF verification modal",
         }
     }
 }
@@ -89,6 +91,7 @@ pub struct KeybindingsConfig {
     pub export_text: Option<String>,
     pub download: Option<String>,
     pub view_source: Option<String>,
+    pub verify: Option<String>,
 }
 
 /// Top-level TOML configuration loaded from `$XDG_CONFIG_HOME/tui-browser/config.toml`
@@ -359,6 +362,11 @@ impl AppConfig {
                 "view_source",
                 self.keybindings.view_source.as_deref(),
                 BindableAction::ToggleViewSource,
+            ),
+            (
+                "verify",
+                self.keybindings.verify.as_deref(),
+                BindableAction::OpenVerify,
             ),
         ];
 

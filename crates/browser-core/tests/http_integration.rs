@@ -120,6 +120,31 @@ async fn spawn_test_server() -> (Url, Arc<AtomicUsize>) {
                         out.extend_from_slice(payload);
                         out
                     }
+                    ("GET", "/cf-protected") => {
+                        let has_clearance = headers_lower
+                            .iter()
+                            .any(|h| h.starts_with("cookie:") && h.contains("cf_clearance=verified_tok"));
+                        let has_browser_ua = headers_lower
+                            .iter()
+                            .any(|h| h.starts_with("user-agent:") && h.contains("Firefox/135.0"));
+                        if has_clearance && has_browser_ua {
+                            let html = "<html><head><title>Verified Access</title></head><body><h1>Passed Cloudflare</h1></body></html>";
+                            format!(
+                                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                                html.len(),
+                                html
+                            )
+                            .into_bytes()
+                        } else {
+                            let html = "<html><head><title>Just a moment...</title></head><body><div class=\"cf-turnstile\">Checking your browser</div></body></html>";
+                            format!(
+                                "HTTP/1.1 403 Forbidden\r\nServer: cloudflare\r\ncf-mitigated: challenge\r\ncf-ray: 9a1b2c3d-LHR\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                                html.len(),
+                                html
+                            )
+                            .into_bytes()
+                        }
+                    }
                     ("GET", "/huge") => {
                         let payload = vec![b'x'; 2048];
                         let mut out = format!(
@@ -256,6 +281,30 @@ async fn end_to_end_http_cookies_cache_304_forms_feeds_downloads_and_caps() {
         .join("tests")
         .join("fixtures")
         .join("rss_feed.xml");
+    // 6. Cloudflare challenge detection -> DevTools cURL verification -> verified reload!
+    let cf_url = base.join("cf-protected").unwrap();
+    let blocked = client
+        .load_document_with_policy(&cf_url, CachePolicy::Default)
+        .await
+        .unwrap();
+    assert!(blocked.challenge.is_some());
+    assert_eq!(blocked.status, 403);
+    assert!(blocked.document.title.starts_with("Verify:"));
+
+    let curl = "curl 'http://127.0.0.1/cf-protected' -H 'User-Agent: Mozilla/5.0 Firefox/135.0' -b 'cf_clearance=verified_tok'";
+    let payload = browser_core::parse_verification_input(curl).unwrap();
+    let summary = client.apply_verification(&cf_url, &payload).unwrap();
+    assert_eq!(summary.cookies_imported, 1);
+    assert!(summary.user_agent_updated);
+
+    let verified = client
+        .load_document_with_policy(&cf_url, CachePolicy::Reload)
+        .await
+        .unwrap();
+    assert!(verified.challenge.is_none());
+    assert_eq!(verified.document.title, "Verified Access");
+    assert!(verified.document.debug_summary().contains("Passed Cloudflare"));
+
     let rss_doc = client
         .load_document(&Url::from_file_path(rss_path).unwrap())
         .await

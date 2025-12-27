@@ -6,6 +6,7 @@ use url::Url;
 use crate::{
     document::{Anchor, Block, Document, Heading, InlineSpan, Link, SpanStyle, fallback_title},
     forms::{Form, FormControlKind, FormField, FormMethod, SelectOption},
+    github::try_parse_github_html,
     reader::is_reader_clutter_element,
     sanitize::{sanitize_inline_text, sanitize_terminal_text},
 };
@@ -32,6 +33,8 @@ impl Default for ParseOptions {
 
 /// Parses an HTML5 string into a render-agnostic [`Document`] IR, resolving links
 /// and form actions against `page_url` (and honoring `<base href="...">` if present).
+/// Automatically dispatches GitHub repository/blob/issue/gist pages to the dedicated
+/// [`crate::github`] extractor for clean rendering.
 pub fn parse_html(html: &str, page_url: Option<&Url>) -> Document {
     parse_html_with_options(html, page_url, ParseOptions::default())
 }
@@ -41,6 +44,13 @@ pub fn parse_html_with_options(
     page_url: Option<&Url>,
     options: ParseOptions,
 ) -> Document {
+    if !options.reader_pruning
+        && let Some(url) = page_url
+        && let Some(gh_doc) = try_parse_github_html(html, url)
+    {
+        return gh_doc;
+    }
+
     let dom = Html::parse_document(html);
     let body_selector = Selector::parse("body").expect("static selector");
     let root = dom
@@ -155,10 +165,77 @@ fn collapse_inline_whitespace(input: &str) -> String {
     input.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// Lightly normalizes inline LaTeX delimiters (like Codeforces `$$$...$$$`) into
+/// terminal-friendly Unicode symbols while leaving normal prose untouched.
+fn normalize_inline_math(input: &str) -> String {
+    if !input.contains("$$$") {
+        return input.to_string();
+    }
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(start) = rest.find("$$$") {
+        out.push_str(&rest[..start]);
+        let after_start = &rest[start + 3..];
+        if let Some(end) = after_start.find("$$$") {
+            let expr = &after_start[..end];
+            out.push_str(&pretty_latex_expr(expr));
+            rest = &after_start[end + 3..];
+        } else {
+            out.push_str(&rest[start..]);
+            return out;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn pretty_latex_expr(expr: &str) -> String {
+    let mut s = expr.trim().to_string();
+    let pairs = [
+        ("\\le ", "≤ "),
+        ("\\le", "≤"),
+        ("\\leq", "≤"),
+        ("\\ge ", "≥ "),
+        ("\\ge", "≥"),
+        ("\\geq", "≥"),
+        ("\\ne ", "≠ "),
+        ("\\neq", "≠"),
+        ("\\times", "×"),
+        ("\\cdot", "·"),
+        ("\\dots", "…"),
+        ("\\ldots", "…"),
+        ("\\cdots", "⋯"),
+        ("\\infty", "∞"),
+        ("\\pm", "±"),
+        ("\\to", "→"),
+        ("\\rightarrow", "→"),
+        ("\\leftarrow", "←"),
+        ("\\in ", "∈ "),
+        ("\\notin", "∉"),
+        ("\\sum", "∑"),
+        ("\\prod", "∏"),
+        ("\\sqrt", "√"),
+        ("\\lfloor", "⌊"),
+        ("\\rfloor", "⌋"),
+        ("\\lceil", "⌈"),
+        ("\\rceil", "⌉"),
+        ("\\,", " "),
+        ("\\;", " "),
+        ("\\!", ""),
+    ];
+    for (pat, rep) in pairs {
+        if s.contains(pat) {
+            s = s.replace(pat, rep);
+        }
+    }
+    s
+}
+
 #[derive(Debug, Clone, Default)]
 struct InlineCtx {
     style: SpanStyle,
     link_id: Option<usize>,
+    in_nav: bool,
 }
 
 #[derive(Debug, Default)]
@@ -173,7 +250,8 @@ impl InlineBuilder {
     }
 
     fn push_text(&mut self, raw: &str, style: &SpanStyle, link_id: Option<usize>) {
-        let clean = sanitize_inline_text(raw);
+        let math_clean = normalize_inline_math(raw);
+        let clean = sanitize_inline_text(&math_clean);
         let starts_ws = clean.chars().next().is_some_and(char::is_whitespace);
         let ends_ws = clean.chars().last().is_some_and(char::is_whitespace);
 
@@ -207,6 +285,15 @@ impl InlineBuilder {
         }
 
         self.pending_space = ends_ws;
+    }
+
+    fn push_literal_adjacent(&mut self, text: &str, style: SpanStyle, link_id: Option<usize>) {
+        let clean = sanitize_inline_text(text);
+        if clean.is_empty() {
+            return;
+        }
+        self.push_span(clean, style, link_id);
+        self.pending_space = false;
     }
 
     fn push_token(&mut self, token: &str, style: SpanStyle, link_id: Option<usize>) {
@@ -475,9 +562,13 @@ impl DomWalker {
                 self.flush_paragraph();
                 self.record_anchor(el, self.blocks.len());
                 let ordered = tag == "ol";
-                let items = self.extract_list_items(el, ctx, depth + 1);
+                let items = self.extract_list_items(el, ctx.clone(), depth + 1);
                 if !items.is_empty() {
-                    self.blocks.push(Block::List { ordered, items });
+                    if !ordered && should_render_as_navbar(el, &items, ctx.in_nav) {
+                        self.blocks.push(Block::NavBar(items));
+                    } else {
+                        self.blocks.push(Block::List { ordered, items });
+                    }
                 }
             }
             "table" => {
@@ -504,7 +595,6 @@ impl DomWalker {
                 self.current_form_id = prev_form;
             }
             "label" => {
-                // Capture direct text of `<label>` so nested `<input>` controls inherit it.
                 let direct = collect_direct_text(el);
                 let prev = self.current_label_text.clone();
                 if !direct.is_empty() {
@@ -576,15 +666,79 @@ impl DomWalker {
                     self.walk_children(el, ctx, depth + 1);
                 }
             }
+            "summary" => {
+                self.flush_paragraph();
+                let mut collector = InlineBuilder::default();
+                collector.push_span("▸ ".to_string(), SpanStyle { bold: true, ..Default::default() }, None);
+                let mut next = ctx;
+                next.style.bold = true;
+                self.collect_inline_into(el, next, depth + 1, &mut collector);
+                let spans = collector.take();
+                if spans.len() > 1 {
+                    self.blocks.push(Block::Paragraph(spans));
+                }
+            }
             "p" => {
                 self.flush_paragraph();
                 self.record_anchor(el, self.blocks.len());
                 self.walk_children(el, ctx, depth + 1);
                 self.flush_paragraph();
             }
-            "div" | "section" | "article" | "main" | "header" | "footer" | "nav" | "aside"
-            | "figure" | "figcaption" | "details" | "summary" | "address" | "dl" | "dt" | "dd"
-            | "body" | "html" | "fieldset" => {
+            "nav" | "header" => {
+                self.flush_paragraph();
+                self.record_anchor(el, self.blocks.len());
+                if let Some(items) = self.try_extract_compact_link_bar(el, ctx.clone(), depth + 1) {
+                    self.blocks.push(Block::NavBar(items));
+                    return;
+                }
+                let mut next = ctx;
+                next.in_nav = true;
+                self.walk_children(el, next, depth + 1);
+                self.flush_paragraph();
+            }
+            "div" => {
+                // GitHub-Flavored Markdown Alert boxes (`markdown-alert-note`, etc.)
+                if let Some(alert_tag) = detect_markdown_alert(el) {
+                    self.flush_paragraph();
+                    let mut collector = InlineBuilder::default();
+                    collector.push_token(
+                        &format!("[{alert_tag}]"),
+                        SpanStyle {
+                            bold: true,
+                            ..Default::default()
+                        },
+                        None,
+                    );
+                    self.collect_inline_into(el, ctx, depth + 1, &mut collector);
+                    let spans = collector.take();
+                    if !spans.is_empty() {
+                        self.blocks.push(Block::Quote(spans));
+                    }
+                    return;
+                }
+
+                // Compact horizontal bar of short link/menu children (e.g., Codeforces
+                // `.lang-chooser`, `.menu-box`, `.second-level-menu`, `.pagination`, tag rows).
+                if is_horizontal_container_hint(el)
+                    && let Some(items) = self.try_extract_compact_link_bar(el, ctx.clone(), depth + 1)
+                {
+                    self.flush_paragraph();
+                    self.record_anchor(el, self.blocks.len());
+                    self.blocks.push(Block::NavBar(items));
+                    return;
+                }
+
+                self.flush_paragraph();
+                self.record_anchor(el, self.blocks.len());
+                let mut next = ctx;
+                if is_horizontal_container_hint(el) {
+                    next.in_nav = true;
+                }
+                self.walk_children(el, next, depth + 1);
+                self.flush_paragraph();
+            }
+            "section" | "article" | "main" | "footer" | "aside" | "figure" | "figcaption"
+            | "details" | "address" | "dl" | "dt" | "dd" | "body" | "html" | "fieldset" => {
                 self.flush_paragraph();
                 self.record_anchor(el, self.blocks.len());
                 self.walk_children(el, ctx, depth + 1);
@@ -609,8 +763,38 @@ impl DomWalker {
                 next.style.code = true;
                 self.walk_children(el, next, depth + 1);
             }
+            "sup" => {
+                let raw: String = el.text().collect();
+                let clean = collapse_inline_whitespace(&sanitize_inline_text(&raw));
+                if !clean.is_empty() {
+                    let formatted = if clean.chars().count() > 1 {
+                        format!("^({clean})")
+                    } else {
+                        format!("^{clean}")
+                    };
+                    self.inline
+                        .push_literal_adjacent(&formatted, ctx.style, ctx.link_id);
+                }
+            }
+            "sub" => {
+                let raw: String = el.text().collect();
+                let clean = collapse_inline_whitespace(&sanitize_inline_text(&raw));
+                if !clean.is_empty() {
+                    let formatted = if clean.chars().count() > 1 {
+                        format!("_({clean})")
+                    } else {
+                        format!("_{clean}")
+                    };
+                    self.inline
+                        .push_literal_adjacent(&formatted, ctx.style, ctx.link_id);
+                }
+            }
             "img" => {
-                if let Some(alt) = el.value().attr("alt") {
+                if let Some(alt) = el
+                    .value()
+                    .attr("alt")
+                    .or_else(|| el.value().attr("title"))
+                {
                     let alt = collapse_inline_whitespace(&sanitize_inline_text(alt));
                     if !alt.is_empty() {
                         self.inline
@@ -623,6 +807,76 @@ impl DomWalker {
                 self.walk_children(el, ctx, depth + 1);
             }
         }
+    }
+
+    /// Detects containers whose direct element children are short link-heavy items
+    /// (e.g., Codeforces `.lang-chooser`, `.pagination`, top nav strips) so they render
+    /// horizontally as a single `Block::NavBar` instead of stacking vertically.
+    fn try_extract_compact_link_bar(
+        &mut self,
+        container: ElementRef<'_>,
+        ctx: InlineCtx,
+        depth: usize,
+    ) -> Option<Vec<Vec<InlineSpan>>> {
+        if depth > self.max_depth {
+            return None;
+        }
+        // Reject containers with complex block structures like tables, forms, headings, or pre blocks.
+        let complex = Selector::parse("table, form, h1, h2, h3, h4, pre, blockquote, article")
+            .expect("static selector");
+        if container.select(&complex).next().is_some() {
+            return None;
+        }
+
+        let mut child_els = Vec::new();
+        for child in container.children() {
+            if let Some(el) = ElementRef::wrap(child) {
+                if self.should_skip(el, depth) {
+                    continue;
+                }
+                child_els.push(el);
+            }
+        }
+        if child_els.len() < 2 || child_els.len() > 24 {
+            return None;
+        }
+
+        // Only compact when every direct child is a short inline/link wrapper (<= 48 chars).
+        let mut total_links = 0usize;
+        let a_sel = Selector::parse("a[href]").expect("static selector");
+        for el in &child_els {
+            let tag = el.value().name().to_ascii_lowercase();
+            if matches!(tag.as_str(), "ul" | "ol") {
+                return None;
+            }
+            let text = collapse_inline_whitespace(&sanitize_inline_text(&el.text().collect::<String>()));
+            let has_link = tag == "a" || el.select(&a_sel).next().is_some();
+            if has_link {
+                total_links += 1;
+            }
+            if text.chars().count() > 48 {
+                return None;
+            }
+        }
+        if total_links < 2 {
+            return None;
+        }
+
+        let mut items = Vec::new();
+        for el in child_els {
+            let mut collector = InlineBuilder::default();
+            if el.value().name().eq_ignore_ascii_case("a") {
+                self.collect_anchor_into(el, ctx.clone(), depth + 1, &mut collector);
+            } else {
+                self.collect_inline_into(el, ctx.clone(), depth + 1, &mut collector);
+            }
+            let spans = collector.take();
+            if !spans.is_empty() {
+                items.push(spans);
+            }
+        }
+
+        (items.len() >= 2).then_some(items)
     }
 
     fn handle_input_element(&mut self, el: ElementRef<'_>) {
@@ -711,7 +965,6 @@ impl DomWalker {
             }
             "reset" | "button" | "file" => {}
             _ => {
-                // text, search, email, url, tel, number, etc.
                 let label = self.resolve_field_label(el, &name);
                 self.register_form_field(name, label, FormControlKind::Text { value, placeholder });
             }
@@ -750,14 +1003,23 @@ impl DomWalker {
         }
     }
 
+    /// Walks an `<a href="...">` element while guaranteeing the strict invariant that
+    /// every `span.link_id == Some(id)` corresponds to `self.links[id]`.
     fn walk_link_into_self(&mut self, el: ElementRef<'_>, ctx: InlineCtx, depth: usize) {
         let Some(href) = el.value().attr("href").and_then(|h| self.resolve_href(h)) else {
             self.walk_children(el, ctx, depth);
             return;
         };
 
+        // Reserve the link slot up-front so nested elements can never cause ID collisions.
         let link_id = self.links.len();
-        let mut link_ctx = ctx;
+        self.links.push(Link {
+            id: link_id,
+            href: href.clone(),
+            text: String::new(),
+        });
+
+        let mut link_ctx = ctx.clone();
         link_ctx.link_id = Some(link_id);
 
         let before_blocks = self.blocks.len();
@@ -775,13 +1037,76 @@ impl DomWalker {
             collect_link_text_from_block(block, link_id, &mut text_parts);
         }
 
-        let label = collapse_inline_whitespace(&text_parts.join(" "));
-        if !label.is_empty() {
-            self.links.push(Link {
-                id: link_id,
-                href,
-                text: label,
-            });
+        let mut label = collapse_inline_whitespace(&text_parts.join(" "));
+        if label.is_empty()
+            && let Some(fallback) = anchor_fallback_label(el)
+        {
+            self.inline
+                .push_token(&fallback, ctx.style, Some(link_id));
+            label = fallback;
+        }
+
+        if label.is_empty() {
+            // No visible or fallback text was emitted; roll back only if no nested links followed.
+            if self.links.len() == link_id + 1 {
+                self.links.pop();
+            }
+        } else {
+            self.links[link_id].text = label;
+        }
+    }
+
+    fn collect_anchor_into(
+        &mut self,
+        anchor_el: ElementRef<'_>,
+        ctx: InlineCtx,
+        depth: usize,
+        out: &mut InlineBuilder,
+    ) {
+        let Some(href) = anchor_el
+            .value()
+            .attr("href")
+            .and_then(|h| self.resolve_href(h))
+        else {
+            self.collect_inline_into(anchor_el, ctx, depth, out);
+            return;
+        };
+
+        let link_id = self.links.len();
+        self.links.push(Link {
+            id: link_id,
+            href,
+            text: String::new(),
+        });
+
+        let mut next = ctx.clone();
+        next.link_id = Some(link_id);
+        let before = out.spans.len();
+        self.collect_inline_into(anchor_el, next, depth, out);
+
+        let mut label: String = out
+            .spans
+            .iter()
+            .skip(before)
+            .filter(|s| s.link_id == Some(link_id))
+            .map(|s| s.text.as_str())
+            .collect::<Vec<_>>()
+            .join("");
+        label = collapse_inline_whitespace(&label);
+
+        if label.is_empty()
+            && let Some(fallback) = anchor_fallback_label(anchor_el)
+        {
+            out.push_token(&fallback, ctx.style, Some(link_id));
+            label = fallback;
+        }
+
+        if label.is_empty() {
+            if self.links.len() == link_id + 1 {
+                self.links.pop();
+            }
+        } else {
+            self.links[link_id].text = label;
         }
     }
 
@@ -830,39 +1155,62 @@ impl DomWalker {
                             next.style.code = true;
                             self.collect_inline_into(child_el, next, depth + 1, out);
                         }
+                        "sup" => {
+                            let raw: String = child_el.text().collect();
+                            let clean = collapse_inline_whitespace(&sanitize_inline_text(&raw));
+                            if !clean.is_empty() {
+                                let formatted = if clean.chars().count() > 1 {
+                                    format!("^({clean})")
+                                } else {
+                                    format!("^{clean}")
+                                };
+                                out.push_literal_adjacent(
+                                    &formatted,
+                                    ctx.style.clone(),
+                                    ctx.link_id,
+                                );
+                            }
+                        }
+                        "sub" => {
+                            let raw: String = child_el.text().collect();
+                            let clean = collapse_inline_whitespace(&sanitize_inline_text(&raw));
+                            if !clean.is_empty() {
+                                let formatted = if clean.chars().count() > 1 {
+                                    format!("_({clean})")
+                                } else {
+                                    format!("_{clean}")
+                                };
+                                out.push_literal_adjacent(
+                                    &formatted,
+                                    ctx.style.clone(),
+                                    ctx.link_id,
+                                );
+                            }
+                        }
                         "a" => {
-                            if let Some(href) = child_el
+                            self.collect_anchor_into(child_el, ctx.clone(), depth + 1, out);
+                        }
+                        "input" => {
+                            // Render GitHub-style task list checkboxes inline (`[x] ` / `[ ] `).
+                            if child_el
                                 .value()
-                                .attr("href")
-                                .and_then(|h| self.resolve_href(h))
+                                .attr("type")
+                                .is_some_and(|t| t.eq_ignore_ascii_case("checkbox"))
                             {
-                                let link_id = self.links.len();
-                                let mut next = ctx.clone();
-                                next.link_id = Some(link_id);
-                                let before = out.spans.len();
-                                self.collect_inline_into(child_el, next, depth + 1, out);
-                                let label: String = out
-                                    .spans
-                                    .iter()
-                                    .skip(before)
-                                    .filter(|s| s.link_id == Some(link_id))
-                                    .map(|s| s.text.as_str())
-                                    .collect::<Vec<_>>()
-                                    .join("");
-                                let label = collapse_inline_whitespace(&label);
-                                if !label.is_empty() {
-                                    self.links.push(Link {
-                                        id: link_id,
-                                        href,
-                                        text: label,
-                                    });
-                                }
-                            } else {
-                                self.collect_inline_into(child_el, ctx.clone(), depth + 1, out);
+                                let glyph = if child_el.value().attr("checked").is_some() {
+                                    "[x]"
+                                } else {
+                                    "[ ]"
+                                };
+                                out.push_token(glyph, ctx.style.clone(), ctx.link_id);
                             }
                         }
                         "img" => {
-                            if let Some(alt) = child_el.value().attr("alt") {
+                            if let Some(alt) = child_el
+                                .value()
+                                .attr("alt")
+                                .or_else(|| child_el.value().attr("title"))
+                            {
                                 let alt = collapse_inline_whitespace(&sanitize_inline_text(alt));
                                 if !alt.is_empty() {
                                     out.push_token(
@@ -871,6 +1219,17 @@ impl DomWalker {
                                         ctx.link_id,
                                     );
                                 }
+                            }
+                        }
+                        // Separate sibling block elements inside <td> or <li> with clean spacing
+                        // so e.g. Codeforces problem title + tags never glue together.
+                        "div" | "p" | "section" | "header" | "footer" | "dt" | "dd" => {
+                            if !out.is_empty() {
+                                out.pending_space = true;
+                            }
+                            self.collect_inline_into(child_el, ctx.clone(), depth + 1, out);
+                            if !out.is_empty() {
+                                out.pending_space = true;
                             }
                         }
                         _ => {
@@ -963,11 +1322,132 @@ impl DomWalker {
         }
 
         if headers.is_empty() && rows.is_empty() {
-            None
-        } else {
-            Some(Block::Table { headers, rows })
+            return None;
+        }
+
+        // Single-row headerless layout tables (common in classic site headers like Codeforces)
+        // render cleanly as a horizontal NavBar instead of a boxed 1-row grid.
+        if headers.is_empty() && rows.len() == 1 {
+            let non_empty: Vec<Vec<InlineSpan>> = rows
+                .remove(0)
+                .into_iter()
+                .filter(|cell| !cell.is_empty())
+                .collect();
+            if non_empty.len() == 1 {
+                return Some(Block::Paragraph(non_empty.into_iter().next().unwrap()));
+            }
+            if !non_empty.is_empty() {
+                return Some(Block::NavBar(non_empty));
+            }
+            return None;
+        }
+
+        Some(Block::Table { headers, rows })
+    }
+}
+
+fn should_render_as_navbar(
+    list_el: ElementRef<'_>,
+    items: &[Vec<InlineSpan>],
+    in_nav: bool,
+) -> bool {
+    if items.len() < 2 {
+        return false;
+    }
+    let has_nav_class = is_horizontal_container_hint(list_el);
+    let max_item_len = items
+        .iter()
+        .map(|spans| spans.iter().map(|s| s.text.chars().count()).sum::<usize>())
+        .max()
+        .unwrap_or(0);
+    let linked_count = items
+        .iter()
+        .filter(|spans| spans.iter().any(|s| s.link_id.is_some()))
+        .count();
+
+    if (in_nav || has_nav_class) && max_item_len <= 42 {
+        return true;
+    }
+
+    // Heuristic: short link-only horizontal bars (e.g., pagination, tabs, top menus)
+    // with at least 3 items where >= 75% are links and every item is <= 28 chars.
+    items.len() >= 3 && max_item_len <= 28 && linked_count * 4 >= items.len() * 3
+}
+
+fn is_horizontal_container_hint(el: ElementRef<'_>) -> bool {
+    let val = el.value();
+    if let Some(role) = val.attr("role") {
+        let r = role.trim().to_ascii_lowercase();
+        if matches!(r.as_str(), "navigation" | "menubar" | "tablist" | "toolbar") {
+            return true;
         }
     }
+    let mut attrs = String::new();
+    if let Some(id) = val.attr("id") {
+        attrs.push_str(&id.to_ascii_lowercase());
+        attrs.push(' ');
+    }
+    if let Some(cls) = val.attr("class") {
+        attrs.push_str(&cls.to_ascii_lowercase());
+    }
+    const HINTS: &[&str] = &[
+        "menu",
+        "nav",
+        "navbar",
+        "breadcrumb",
+        "pagination",
+        "pager",
+        "lang-chooser",
+        "second-level",
+        "tabs",
+        "tabnav",
+        "subnav",
+        "toolbar",
+        "header-links",
+        "top-links",
+    ];
+    HINTS.iter().any(|h| attrs.contains(h))
+}
+
+fn detect_markdown_alert(el: ElementRef<'_>) -> Option<&'static str> {
+    let cls = el.value().attr("class")?.to_ascii_lowercase();
+    if !cls.contains("markdown-alert") {
+        return None;
+    }
+    if cls.contains("markdown-alert-note") {
+        Some("NOTE")
+    } else if cls.contains("markdown-alert-tip") {
+        Some("TIP")
+    } else if cls.contains("markdown-alert-important") {
+        Some("IMPORTANT")
+    } else if cls.contains("markdown-alert-warning") {
+        Some("WARNING")
+    } else if cls.contains("markdown-alert-caution") {
+        Some("CAUTION")
+    } else {
+        None
+    }
+}
+
+fn anchor_fallback_label(el: ElementRef<'_>) -> Option<String> {
+    for attr in ["aria-label", "title"] {
+        if let Some(val) = el.value().attr(attr) {
+            let clean = collapse_inline_whitespace(&sanitize_inline_text(val));
+            if !clean.is_empty() {
+                return Some(clean);
+            }
+        }
+    }
+    let img_sel = Selector::parse("img[alt], img[title]").expect("static selector");
+    if let Some(img) = el.select(&img_sel).next()
+        && let Some(val) = img.value().attr("alt").or_else(|| img.value().attr("title"))
+    {
+        let clean = collapse_inline_whitespace(&sanitize_inline_text(val));
+        if !clean.is_empty() {
+            return Some(clean);
+        }
+    }
+    None
 }
 
 fn collect_direct_text(el: ElementRef<'_>) -> String {
@@ -1056,6 +1536,12 @@ fn extract_code_block(pre_el: ElementRef<'_>) -> (Option<String>, String) {
             }
         }
     }
+    // GitHub renders `<div class="highlight highlight-source-rust"><pre>...</pre></div>`
+    if lang.is_none()
+        && let Some(parent) = pre_el.parent().and_then(ElementRef::wrap)
+    {
+        lang = detect_lang_class(parent);
+    }
     let text: String = pre_el.text().collect();
     (lang, text)
 }
@@ -1065,6 +1551,7 @@ fn detect_lang_class(el: ElementRef<'_>) -> Option<String> {
         if let Some(rest) = class
             .strip_prefix("language-")
             .or_else(|| class.strip_prefix("lang-"))
+            .or_else(|| class.strip_prefix("highlight-source-"))
             && !rest.is_empty()
         {
             return Some(sanitize_inline_text(rest));
@@ -1110,6 +1597,26 @@ pub(crate) fn should_skip_element(el: ElementRef<'_>) -> bool {
         return true;
     }
 
+    for class in val.classes() {
+        let lower = class.to_ascii_lowercase();
+        if matches!(
+            lower.as_str(),
+            "sr-only"
+                | "visually-hidden"
+                | "d-none"
+                | "screen-reader-text"
+                | "no-display"
+                | "roundbox-lt"
+                | "roundbox-rt"
+                | "roundbox-lb"
+                | "roundbox-rb"
+                | "js-menu-content"
+                | "show-on-focus"
+        ) {
+            return true;
+        }
+    }
+
     if let Some(style) = val.attr("style") {
         let compact: String = style
             .chars()
@@ -1133,7 +1640,7 @@ fn collect_link_text_from_block<'a>(block: &'a Block, link_id: usize, out: &mut 
                 }
             }
         }
-        Block::List { items, .. } => {
+        Block::List { items, .. } | Block::NavBar(items) => {
             for item in items {
                 for s in item {
                     if s.link_id == Some(link_id) {

@@ -10,6 +10,7 @@ pub mod status_bar;
 pub mod tab_bar;
 pub mod theme;
 pub mod toast;
+pub mod verify_modal;
 
 pub use address_bar::{AddressBar, AddressBarHit};
 pub use document_view::DocumentView;
@@ -26,3 +27,4 @@ pub use status_bar::{SPINNER_FRAMES, StatusBar};
 pub use tab_bar::{TabBar, TabItem};
 pub use theme::{Theme, ThemePreset, parse_color};
 pub use toast::{Toast, ToastLevel};
+pub use verify_modal::VerifyModal;

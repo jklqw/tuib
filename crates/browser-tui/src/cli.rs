@@ -72,6 +72,10 @@ pub struct Cli {
     #[arg(long, value_name = "PATH")]
     pub cookie_file: Option<PathBuf>,
 
+    /// Import cookies from a standard Netscape cookies.txt file on startup (e.g., for Cloudflare cf_clearance)
+    #[arg(long, value_name = "PATH")]
+    pub import_cookies: Option<PathBuf>,
+
     /// Disable the in-memory LRU HTTP response cache
     #[arg(long)]
     pub no_cache: bool,

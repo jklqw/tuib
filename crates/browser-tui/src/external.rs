@@ -44,6 +44,41 @@ pub fn copy_to_clipboard(text: &str) -> Result<&'static str, String> {
     Err("no clipboard tool found (install wl-copy, xclip, or xsel)".to_string())
 }
 
+/// Reads plain text from the system clipboard using lightweight native CLI utilities.
+pub fn paste_from_clipboard() -> Result<String, String> {
+    let candidates: &[(&str, &[&str])] = if cfg!(target_os = "macos") {
+        &[("pbpaste", &[])]
+    } else if cfg!(target_os = "windows") {
+        &[("powershell", &["-NoProfile", "-Command", "Get-Clipboard"])]
+    } else {
+        &[
+            ("wl-paste", &["--no-newline"]),
+            ("xclip", &["-selection", "clipboard", "-o"]),
+            ("xsel", &["--clipboard", "--output"]),
+        ]
+    };
+
+    for (program, args) in candidates {
+        let Ok(output) = Command::new(program)
+            .args(*args)
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+        else {
+            continue;
+        };
+
+        if output.status.success() {
+            let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            if !text.is_empty() {
+                return Ok(text);
+            }
+        }
+    }
+
+    Err("clipboard is empty or no paste tool found (install wl-paste, xclip, or xsel)".to_string())
+}
+
 /// Hands off a URL or local file to an optional custom external handler (configured in
 /// `config.toml` as `external_opener = "firefox {url}"`) or the OS default opener.
 /// Never invokes a shell, avoiding command injection from untrusted URLs.
