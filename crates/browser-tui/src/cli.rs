@@ -11,6 +11,10 @@ pub struct Cli {
     #[arg(long)]
     pub dump: bool,
 
+    /// Headless layout debug mode: print laid-out virtual lines at the given column width
+    #[arg(long, value_name = "WIDTH")]
+    pub dump_layout: Option<u16>,
+
     /// HTTP request timeout in seconds
     #[arg(long, default_value_t = 20)]
     pub timeout_secs: u64,

@@ -37,6 +37,17 @@ impl InlineSpan {
         }
     }
 
+    pub fn italic(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            style: SpanStyle {
+                italic: true,
+                ..Default::default()
+            },
+            link_id: None,
+        }
+    }
+
     pub fn code(text: impl Into<String>) -> Self {
         Self {
             text: text.into(),
@@ -116,70 +127,67 @@ impl Document {
                     fragment: Some("top".to_string()),
                 },
                 Block::Paragraph(vec![
-                    InlineSpan::plain("Phase 1 is active: "),
-                    InlineSpan::bold("async HTTP/file fetching"),
-                    InlineSpan::plain(" and "),
-                    InlineSpan::bold("HTML5-to-IR parsing"),
-                    InlineSpan::plain(" inside "),
-                    InlineSpan::code("browser-core"),
-                    InlineSpan::plain("."),
+                    InlineSpan::plain("Phase 2 is active: "),
+                    InlineSpan::bold("width-aware virtual-line layout engine"),
+                    InlineSpan::plain(" with "),
+                    InlineSpan::code("unicode-width"),
+                    InlineSpan::plain(" wrapping, cached layout per "),
+                    InlineSpan::code("(doc_version, width)"),
+                    InlineSpan::plain(", adaptive tables, and horizontal code panning."),
                 ]),
                 Block::Rule,
-                Block::Heading {
-                    level: 2,
-                    spans: vec![InlineSpan::plain("Quick Start")],
-                    fragment: Some("quick-start".to_string()),
-                },
-                Block::List {
-                    ordered: false,
-                    items: vec![
-                        vec![
-                            InlineSpan::code("tui-browser https://example.com"),
-                            InlineSpan::plain(" — fetch and render a live web page"),
-                        ],
-                        vec![
-                            InlineSpan::code("tui-browser ./page.html"),
-                            InlineSpan::plain(" — open a local HTML file"),
-                        ],
-                        vec![
-                            InlineSpan::code("tui-browser --dump <target>"),
-                            InlineSpan::plain(" — inspect parsed Document IR headlessly"),
-                        ],
-                    ],
-                },
                 Block::Heading {
                     level: 2,
                     spans: vec![InlineSpan::plain("Controls")],
                     fragment: Some("controls".to_string()),
                 },
-                Block::List {
-                    ordered: false,
-                    items: vec![
+                Block::Table {
+                    headers: vec![
+                        vec![InlineSpan::plain("Keys")],
+                        vec![InlineSpan::plain("Action")],
+                        vec![InlineSpan::plain("Notes")],
+                    ],
+                    rows: vec![
                         vec![
-                            InlineSpan::code("j / k"),
-                            InlineSpan::plain(" or arrows — scroll line by line"),
+                            vec![InlineSpan::code("j / k, Up / Down")],
+                            vec![InlineSpan::plain("Scroll line by line")],
+                            vec![InlineSpan::plain("Clamped cleanly to layout bounds")],
                         ],
                         vec![
-                            InlineSpan::code("Ctrl+d / Ctrl+u"),
-                            InlineSpan::plain(" — scroll half-page"),
+                            vec![InlineSpan::code("Ctrl+d / Ctrl+u")],
+                            vec![InlineSpan::plain("Half-page scroll")],
+                            vec![InlineSpan::plain("PageDown / Space / PageUp for full page")],
                         ],
                         vec![
-                            InlineSpan::code("gg / G"),
-                            InlineSpan::plain(" — jump to top / bottom"),
+                            vec![InlineSpan::code("gg / G")],
+                            vec![InlineSpan::plain("Jump to top / bottom")],
+                            vec![InlineSpan::plain("Home / End also supported")],
                         ],
                         vec![
-                            InlineSpan::code("r"),
-                            InlineSpan::plain(" — reload current page"),
+                            vec![InlineSpan::code("h / l / 0")],
+                            vec![InlineSpan::plain("Pan wide code & tables")],
+                            vec![InlineSpan::plain("Prose stays wrapped to viewport width")],
                         ],
                         vec![
-                            InlineSpan::code("q / Ctrl+c"),
-                            InlineSpan::plain(" — quit cleanly"),
+                            vec![InlineSpan::code("r / q")],
+                            vec![InlineSpan::plain("Reload / Quit")],
+                            vec![InlineSpan::plain("Ctrl+c always exits cleanly")],
                         ],
                     ],
                 },
-                Block::Quote(vec![InlineSpan::plain(
-                    "Next milestone (Phase 2): custom width-aware virtual-line layout engine with link spans and heading offsets.",
-                )]),
+                Block::Heading {
+                    level: 2,
+                    spans: vec![InlineSpan::plain("Pipeline Architecture")],
+                    fragment: Some("architecture".to_string()),
+                },
+                Block::CodeBlock {
+                    lang: Some("text".to_string()),
+                    content: "HTTP/File -> scraper DOM -> browser-core::Document IR -> LayoutCache(version, width) -> browser-widgets::DocumentView -> ratatui Buffer\nTry pressing 'l' and 'h' to horizontally pan this intentionally wide architecture diagram line across narrow terminal windows.".to_string(),
+                },
+                Block::Quote(vec![
+                    InlineSpan::plain("Next milestone (Phase 3): "),
+                    InlineSpan::italic("hyperlink focus cycling, Vimium-style hint labels, interactive address bar, fragment jumps, and back/forward history."),
+                ]),
             ],
             links: Vec::new(),
             headings: vec![
@@ -191,15 +199,15 @@ impl Document {
                 },
                 Heading {
                     level: 2,
-                    text: "Quick Start".to_string(),
+                    text: "Controls".to_string(),
                     block_index: 3,
-                    fragment: Some("quick-start".to_string()),
+                    fragment: Some("controls".to_string()),
                 },
                 Heading {
                     level: 2,
-                    text: "Controls".to_string(),
+                    text: "Pipeline Architecture".to_string(),
                     block_index: 5,
-                    fragment: Some("controls".to_string()),
+                    fragment: Some("architecture".to_string()),
                 },
             ],
             anchors: vec![
@@ -208,11 +216,11 @@ impl Document {
                     block_index: 0,
                 },
                 Anchor {
-                    id: "quick-start".to_string(),
+                    id: "controls".to_string(),
                     block_index: 3,
                 },
                 Anchor {
-                    id: "controls".to_string(),
+                    id: "architecture".to_string(),
                     block_index: 5,
                 },
             ],

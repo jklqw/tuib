@@ -6,7 +6,8 @@ mod terminal;
 
 use std::{io, process::ExitCode, time::Duration};
 
-use browser_core::{HttpClient, HttpConfig, normalize_target};
+use browser_core::{Document, HttpClient, HttpConfig, normalize_target};
+use browser_widgets::DocumentLayout;
 use clap::Parser;
 use tokio::task::JoinHandle;
 use tracing::{error, info};
@@ -40,6 +41,10 @@ async fn main() -> ExitCode {
         return run_dump(&client, cli.target).await;
     }
 
+    if let Some(width) = cli.dump_layout {
+        return run_dump_layout(&client, cli.target, width).await;
+    }
+
     if let Err(err) = logging::init(cli.log_file) {
         eprintln!("failed to initialize logger: {err}");
         return ExitCode::FAILURE;
@@ -60,36 +65,57 @@ async fn main() -> ExitCode {
 }
 
 async fn run_dump(client: &HttpClient, target: Option<String>) -> ExitCode {
-    let Some(raw) = target else {
-        eprintln!("--dump requires a URL or local file path");
-        return ExitCode::FAILURE;
-    };
-
-    let url = match normalize_target(&raw) {
-        Ok(u) => u,
-        Err(err) => {
-            eprintln!("error: {err}");
+    let doc = match load_target_or_welcome(client, target).await {
+        Ok(d) => d,
+        Err(msg) => {
+            eprintln!("error: {msg}");
             return ExitCode::FAILURE;
         }
     };
+    print!("{}", doc.debug_summary());
+    ExitCode::SUCCESS
+}
 
-    match client.load_document(&url).await {
-        Ok(doc) => {
-            print!("{}", doc.debug_summary());
-            ExitCode::SUCCESS
+async fn run_dump_layout(client: &HttpClient, target: Option<String>, width: u16) -> ExitCode {
+    let doc = match load_target_or_welcome(client, target).await {
+        Ok(d) => d,
+        Err(msg) => {
+            eprintln!("error: {msg}");
+            return ExitCode::FAILURE;
         }
-        Err(err) => {
-            eprintln!("error: {err}");
-            ExitCode::FAILURE
-        }
-    }
+    };
+    let layout = DocumentLayout::compute(&doc, width.max(1));
+    println!(
+        "Title: {} | Width: {} | Lines: {} | Links: {} | Headings: {}",
+        doc.title,
+        width.max(1),
+        layout.line_count(),
+        layout.links.len(),
+        layout.headings.len()
+    );
+    print!("{}", layout.dump_text());
+    ExitCode::SUCCESS
+}
+
+async fn load_target_or_welcome(
+    client: &HttpClient,
+    target: Option<String>,
+) -> Result<Document, String> {
+    let Some(raw) = target else {
+        return Ok(Document::welcome());
+    };
+    let url = normalize_target(&raw).map_err(|e| e.to_string())?;
+    client
+        .load_document(&url)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 async fn run_tui(client: HttpClient, initial_target: Option<String>) -> io::Result<()> {
     let mut terminal = TerminalGuard::enter();
-    let initial_height = terminal.size()?.height;
-    let mut state = AppState::new(initial_height);
-    let mut events = EventLoop::new(Duration::from_millis(250));
+    let initial_size = terminal.size()?;
+    let mut state = AppState::new(initial_size.width, initial_size.height);
+    let mut events = EventLoop::new(Duration::from_millis(100));
     let mut inflight: Option<JoinHandle<()>> = None;
 
     if let Some(target) = initial_target

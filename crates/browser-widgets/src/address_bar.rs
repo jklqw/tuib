@@ -6,10 +6,13 @@ use ratatui::{
     widgets::{Block, Borders, Paragraph, Widget},
 };
 
+use crate::status_bar::SPINNER_FRAMES;
+
 pub struct AddressBar<'a> {
     address: &'a str,
     focused: bool,
     loading: bool,
+    spinner_frame: usize,
 }
 
 impl<'a> AddressBar<'a> {
@@ -18,6 +21,7 @@ impl<'a> AddressBar<'a> {
             address,
             focused: false,
             loading: false,
+            spinner_frame: 0,
         }
     }
 
@@ -28,6 +32,11 @@ impl<'a> AddressBar<'a> {
 
     pub fn loading(mut self, loading: bool) -> Self {
         self.loading = loading;
+        self
+    }
+
+    pub fn spinner_frame(mut self, frame: usize) -> Self {
+        self.spinner_frame = frame;
         self
     }
 }
@@ -41,9 +50,15 @@ impl Widget for AddressBar<'_> {
         };
 
         let (prefix, prefix_style) = if self.loading {
-            ("[LOADING] ", Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD))
+            let glyph = SPINNER_FRAMES[self.spinner_frame % SPINNER_FRAMES.len()];
+            (
+                format!("[{glyph}] "),
+                Style::default()
+                    .fg(Color::Yellow)
+                    .add_modifier(Modifier::BOLD),
+            )
         } else {
-            ("URL: ", Style::default().fg(Color::DarkGray))
+            ("URL: ".to_string(), Style::default().fg(Color::DarkGray))
         };
 
         let line = Line::from(vec![
