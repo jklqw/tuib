@@ -142,7 +142,7 @@ fn find_unescaped(haystack: &str, needle: &str) -> Option<usize> {
             .rev()
             .take_while(|&b| b == b'\\')
             .count();
-        if backslashes % 2 == 0 {
+        if backslashes.is_multiple_of(2) {
             return Some(pos);
         }
         offset = pos + 1;
@@ -170,7 +170,7 @@ fn try_parse_single_dollar(input: &str, start: usize) -> Option<(String, usize)>
             .rev()
             .take_while(|&b| b == b'\\')
             .count();
-        if backslashes % 2 == 1 {
+        if !backslashes.is_multiple_of(2) {
             offset = pos + 1;
             continue;
         }
@@ -213,13 +213,9 @@ fn looks_like_inline_math(content: &str) -> bool {
         }
     }
     // Reject pure numbers/prices like `$5` or `$12.99` when unaccompanied by math syntax.
-    if trimmed
+    !trimmed
         .chars()
         .all(|c| c.is_ascii_digit() || matches!(c, '.' | ','))
-    {
-        return false;
-    }
-    true
 }
 
 /// Renders a TeX / MathJax expression into a single-line Unicode string suitable for inline prose.

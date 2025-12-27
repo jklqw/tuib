@@ -2,6 +2,11 @@
 
 All notable milestones of `tui-browser`, organized by incremental development phase.
 
+## [1.2.1] — Clippy Polish (`-D warnings`)
+- Refactored `browser-core::github::parse_github_blob` / `assemble_blob_document` / `build_blob_nav` to take a `BlobTarget` struct (fixing `clippy::too_many_arguments`).
+- Simplified boolean return in `browser-core::math::looks_like_inline_math` (fixing `clippy::needless_bool`) and used `is_multiple_of(2)` for escape parity checks.
+- Simplified `DomWalker::should_skip` in `browser-core::html`.
+
 ## [1.2.0] — MathJax, KaTeX, LaTeX & MathML Equation Rendering
 - **Zero-Dependency TeX-to-Unicode Math Engine (`browser-core::math`):** Renders fractions (`\frac`), binomials (`\binom`), roots (`\sqrt[n]{x}`), Unicode superscripts & subscripts (`2¹⁰`, `aᵢ`, `xᵢ₊₁`), Greek letters, blackboard bold (`ℝ`, `ℤ`, `ℕ`), relations/operators/arrows/sets/calculus symbols, `\pmod`, accents, and multi-line `cases` / `pmatrix` / `bmatrix` / `align` environments.
 - **Full MathJax, KaTeX, GitHub Math & MathML Support (`html.rs`):**

@@ -167,7 +167,18 @@ pub fn try_parse_github_html(html: &str, page_url: &Url) -> Option<Document> {
             repo,
             git_ref,
             path,
-        } => parse_github_blob(&dom, &embedded, page_url, &owner, &repo, &git_ref, &path, html),
+        } => parse_github_blob(
+            &dom,
+            &embedded,
+            page_url,
+            &BlobTarget {
+                owner: &owner,
+                repo: &repo,
+                git_ref: &git_ref,
+                path: &path,
+            },
+            html,
+        ),
         GitHubRoute::RepoRoot { owner, repo } => {
             parse_github_repo_or_tree(&dom, &embedded, page_url, &owner, &repo, None, "", html)
         }
@@ -211,25 +222,32 @@ pub fn build_blob_document_from_raw(page_url: &Url, raw_text: &str) -> Option<Do
     };
 
     let lines: Vec<String> = raw_text.lines().map(str::to_string).collect();
+    let target = BlobTarget {
+        owner: &owner,
+        repo: &repo,
+        git_ref: &git_ref,
+        path: &path,
+    };
     Some(assemble_blob_document(
         page_url,
-        &owner,
-        &repo,
-        &git_ref,
-        &path,
+        &target,
         &lines,
         Some(raw_text.to_string()),
     ))
+}
+
+struct BlobTarget<'a> {
+    owner: &'a str,
+    repo: &'a str,
+    git_ref: &'a str,
+    path: &'a str,
 }
 
 fn parse_github_blob(
     dom: &Html,
     embedded: &[Value],
     page_url: &Url,
-    owner: &str,
-    repo: &str,
-    git_ref: &str,
-    path: &str,
+    target: &BlobTarget<'_>,
     raw_html: &str,
 ) -> Option<Document> {
     // 1. Try modern React embedded JSON (`payload.blob.rawLines` or `payload.codeViewBlobRoute.blob.rawLines`).
@@ -256,8 +274,13 @@ fn parse_github_blob(
     if raw_lines.is_none()
         && let Some(article) = select_first(dom, "article.markdown-body")
     {
-        let mut doc = build_repo_scaffold(page_url, owner, repo, &format!("{owner}/{repo}/{path}"));
-        let nav = build_blob_nav(&mut doc.links, owner, repo, git_ref, path);
+        let mut doc = build_repo_scaffold(
+            page_url,
+            target.owner,
+            target.repo,
+            &format!("{}/{}/{}", target.owner, target.repo, target.path),
+        );
+        let nav = build_blob_nav(&mut doc.links, target);
         doc.blocks.push(Block::NavBar(nav));
         append_parsed_subtree(&mut doc, dom, article, page_url);
         doc.source_html = Some(raw_html.to_string());
@@ -267,10 +290,7 @@ fn parse_github_blob(
     let lines = raw_lines?;
     Some(assemble_blob_document(
         page_url,
-        owner,
-        repo,
-        git_ref,
-        path,
+        target,
         &lines,
         Some(raw_html.to_string()),
     ))
@@ -278,19 +298,19 @@ fn parse_github_blob(
 
 fn assemble_blob_document(
     page_url: &Url,
-    owner: &str,
-    repo: &str,
-    git_ref: &str,
-    path: &str,
+    target: &BlobTarget<'_>,
     lines: &[String],
     source_html: Option<String>,
 ) -> Document {
-    let title = format!("{path} · {owner}/{repo} @ {git_ref}");
-    let mut doc = build_repo_scaffold(page_url, owner, repo, &title);
-    let nav = build_blob_nav(&mut doc.links, owner, repo, git_ref, path);
+    let title = format!(
+        "{} · {}/{} @ {}",
+        target.path, target.owner, target.repo, target.git_ref
+    );
+    let mut doc = build_repo_scaffold(page_url, target.owner, target.repo, &title);
+    let nav = build_blob_nav(&mut doc.links, target);
     doc.blocks.push(Block::NavBar(nav));
 
-    let lang = detect_lang_from_path(path);
+    let lang = detect_lang_from_path(target.path);
     let width = lines.len().max(1).to_string().len().max(2);
     let numbered = lines
         .iter()
@@ -304,7 +324,7 @@ fn assemble_blob_document(
 
     doc.blocks.push(Block::Paragraph(vec![
         InlineSpan::bold("File: "),
-        InlineSpan::code(format!("{path} ({} lines)", lines.len())),
+        InlineSpan::code(format!("{} ({} lines)", target.path, lines.len())),
     ]));
     doc.blocks.push(Block::CodeBlock {
         lang: lang.map(str::to_string),
@@ -314,13 +334,11 @@ fn assemble_blob_document(
     doc
 }
 
-fn build_blob_nav(
-    links: &mut Vec<Link>,
-    owner: &str,
-    repo: &str,
-    git_ref: &str,
-    path: &str,
-) -> Vec<Vec<InlineSpan>> {
+fn build_blob_nav(links: &mut Vec<Link>, target: &BlobTarget<'_>) -> Vec<Vec<InlineSpan>> {
+    let owner = target.owner;
+    let repo = target.repo;
+    let git_ref = target.git_ref;
+    let path = target.path;
     let mut items = Vec::new();
 
     if let Ok(repo_url) = Url::parse(&format!("https://github.com/{owner}/{repo}")) {

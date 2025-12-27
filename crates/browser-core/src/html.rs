@@ -308,13 +308,8 @@ impl DomWalker {
     }
 
     fn should_skip(&self, el: ElementRef<'_>, depth: usize) -> bool {
-        if should_skip_element(el) {
-            return true;
-        }
-        if self.reader_pruning && depth > 0 && is_reader_clutter_element(el) {
-            return true;
-        }
-        false
+        should_skip_element(el)
+            || (self.reader_pruning && depth > 0 && is_reader_clutter_element(el))
     }
 
     fn record_anchor(&mut self, el: ElementRef<'_>, block_index: usize) {
