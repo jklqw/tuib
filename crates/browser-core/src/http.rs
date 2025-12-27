@@ -15,11 +15,12 @@ use reqwest::{
 use url::Url;
 
 use crate::{
+    blocker::PrivacyConfig,
     cache::{
         CacheConfig, CacheControl, CacheLookup, CachePolicy, CacheResponseHeaders, CacheStats,
         HttpCache,
     },
-    cdp::{CdpConfig, solve_challenge_url},
+    cdp::{CdpConfig, PersistentCdpManager},
     challenge::{ChallengeInfo, VerificationPayload, detect_challenge, load_netscape_cookies_file},
     cookies::{CookieJar, SharedCookieJar},
     document::Document,
@@ -28,10 +29,10 @@ use crate::{
     feed::{looks_like_feed, parse_feed},
     forms::{FormMethod, FormSubmission},
     github::{build_blob_document_from_raw, raw_github_url},
-    html::parse_html,
+    html::{ParseOptions, parse_html_with_options},
 };
 
-pub const DEFAULT_USER_AGENT: &str = "tui-browser/1.4 (minimal terminal browser)";
+pub const DEFAULT_USER_AGENT: &str = "tui-browser/1.5 (minimal terminal browser)";
 pub const DEFAULT_MAX_RESPONSE_BYTES: usize = 5 * 1024 * 1024; // 5 MiB
 pub const DEFAULT_MAX_DOWNLOAD_BYTES: usize = 50 * 1024 * 1024; // 50 MiB
 
@@ -48,6 +49,10 @@ pub struct HttpConfig {
     pub cookie_file: Option<PathBuf>,
     /// Local Chromium CDP and optional FlareSolverr proxy configuration for Cloudflare/WAF.
     pub cdp: CdpConfig,
+    /// Optional HTTP, HTTPS, or SOCKS5 proxy URL (e.g. `socks5h://127.0.0.1:9050`).
+    pub proxy: Option<String>,
+    /// Privacy, HTTPS-Only upgrade, Referer stripping, and tracker/ad blocker configuration.
+    pub privacy: PrivacyConfig,
 }
 
 impl Default for HttpConfig {
@@ -62,6 +67,8 @@ impl Default for HttpConfig {
             cache: CacheConfig::default(),
             cookie_file: None,
             cdp: CdpConfig::default(),
+            proxy: None,
+            privacy: PrivacyConfig::default(),
         }
     }
 }
@@ -222,10 +229,14 @@ impl FetchResponse {
     }
 
     pub fn into_document(self) -> Result<Document, CoreError> {
+        self.into_document_with_options(ParseOptions::default())
+    }
+
+    pub fn into_document_with_options(self, options: ParseOptions) -> Result<Document, CoreError> {
         match &self.content_type {
             ContentType::Html => {
                 let text = self.decode_text();
-                Ok(parse_html(&text, Some(&self.final_url)))
+                Ok(parse_html_with_options(&text, Some(&self.final_url), options))
             }
             ContentType::Feed => {
                 let text = self.decode_text();
@@ -313,10 +324,15 @@ pub struct HttpClient {
     cookies: SharedCookieJar,
     cache: Arc<Mutex<HttpCache>>,
     host_profiles: Arc<Mutex<HashMap<String, HostProfile>>>,
+    privacy: Arc<Mutex<PrivacyConfig>>,
+    cdp_manager: Arc<tokio::sync::Mutex<PersistentCdpManager>>,
 }
 
 impl HttpClient {
-    pub fn new(config: HttpConfig) -> Result<Self, CoreError> {
+    pub fn new(mut config: HttpConfig) -> Result<Self, CoreError> {
+        if config.cdp.proxy.is_none() && config.proxy.is_some() {
+            config.cdp.proxy = config.proxy.clone();
+        }
         let jar = match &config.cookie_file {
             Some(path) => CookieJar::load_from_file(path)?,
             None => CookieJar::new(),
@@ -324,14 +340,26 @@ impl HttpClient {
         let cookies = SharedCookieJar::new(jar);
         let cache = Arc::new(Mutex::new(HttpCache::new(config.cache)));
 
-        let client = reqwest::Client::builder()
+        let mut builder = reqwest::Client::builder()
             .user_agent(&config.user_agent)
             .connect_timeout(config.connect_timeout)
             .timeout(config.request_timeout)
             .redirect(Policy::limited(config.max_redirects))
-            .cookie_provider(Arc::new(cookies.clone()))
+            .referer(!config.privacy.strip_referer)
+            .cookie_provider(Arc::new(cookies.clone()));
+
+        if let Some(ref proxy_url) = config.proxy
+            && !proxy_url.trim().is_empty()
+        {
+            let proxy = reqwest::Proxy::all(proxy_url.trim())
+                .map_err(|e| CoreError::Http(format!("invalid proxy '{proxy_url}': {e}")))?;
+            builder = builder.proxy(proxy);
+        }
+
+        let client = builder
             .build()
             .map_err(|e| CoreError::Http(e.to_string()))?;
+        let privacy = Arc::new(Mutex::new(config.privacy.clone()));
 
         Ok(Self {
             client,
@@ -339,7 +367,59 @@ impl HttpClient {
             cookies,
             cache,
             host_profiles: Arc::new(Mutex::new(HashMap::new())),
+            privacy,
+            cdp_manager: Arc::new(tokio::sync::Mutex::new(PersistentCdpManager::new())),
         })
+    }
+
+    pub fn toggle_https_only(&self) -> bool {
+        if let Ok(mut p) = self.privacy.lock() {
+            p.https_only = !p.https_only;
+            return p.https_only;
+        }
+        false
+    }
+
+    pub fn toggle_tracker_blocker(&self) -> bool {
+        if let Ok(mut p) = self.privacy.lock() {
+            p.blocker_enabled = !p.blocker_enabled;
+            return p.blocker_enabled;
+        }
+        false
+    }
+
+    pub fn privacy_snapshot(&self) -> PrivacyConfig {
+        self.privacy
+            .lock()
+            .map(|p| p.clone())
+            .unwrap_or_else(|_| self.config.privacy.clone())
+    }
+
+    pub fn proxy_url(&self) -> Option<&str> {
+        self.config.proxy.as_deref()
+    }
+
+    /// Stops any warm background Chromium CDP process cleanly.
+    pub async fn shutdown_cdp(&self) -> bool {
+        let mut mgr = self.cdp_manager.lock().await;
+        mgr.shutdown().await
+    }
+
+    fn prepare_network_url(&self, url: &Url) -> Result<Url, CoreError> {
+        let privacy = self.privacy_snapshot();
+        if let Some(rule) = privacy.matched_blocked_domain(url) {
+            return Err(CoreError::BlockedByTracker { host: rule });
+        }
+        let cleaned = privacy.strip_tracking_query_params(url);
+        Ok(privacy.upgrade_https_if_needed(&cleaned))
+    }
+
+    fn active_parse_options(&self) -> ParseOptions {
+        let privacy = self.privacy_snapshot();
+        ParseOptions {
+            blocked_selectors: privacy.active_blocked_selectors(),
+            ..Default::default()
+        }
     }
 
     pub fn with_defaults() -> Result<Self, CoreError> {
@@ -426,7 +506,11 @@ impl HttpClient {
         if let Some(visible) = visible_override {
             cfg.headless = !visible;
         }
-        let solved = solve_challenge_url(url, &cfg).await?;
+        let target = self.prepare_network_url(url)?;
+        let solved = {
+            let mut mgr = self.cdp_manager.lock().await;
+            mgr.solve_url(&target, &cfg).await?
+        };
 
         let imported = self.cookies.import_netscape_cookies(&solved.cookies);
         if let Some(ref ua) = solved.user_agent
@@ -442,7 +526,11 @@ impl HttpClient {
             cache.invalidate(&solved.final_url);
         }
 
-        let document = parse_html(&solved.html, Some(&solved.final_url));
+        let document = parse_html_with_options(
+            &solved.html,
+            Some(&solved.final_url),
+            self.active_parse_options(),
+        );
         let summary = format!(
             "Verified via {} ({imported} cookie(s) imported)",
             solved.engine_label
@@ -515,9 +603,10 @@ impl HttpClient {
         if !matches!(url.scheme(), "http" | "https") {
             return Err(CoreError::UnsupportedScheme(url.scheme().to_string()));
         }
+        let url = self.prepare_network_url(url)?;
 
         let mut response = self
-            .apply_browser_headers(self.client.get(url.as_str()), url)
+            .apply_browser_headers(self.client.get(url.as_str()), &url)
             .send()
             .await
             .map_err(|e| CoreError::Http(e.to_string()))?;
@@ -636,7 +725,7 @@ impl HttpClient {
         }
 
         let final_url = response.final_url.clone();
-        let document = response.into_document()?;
+        let document = response.into_document_with_options(self.active_parse_options())?;
 
         // If this is a GitHub blob URL and the HTML lacked embedded code lines (e.g., JS-only shell),
         // transparently fall back to `raw.githubusercontent.com` for crisp source viewing.
@@ -682,16 +771,14 @@ impl HttpClient {
                         submission.url.scheme().to_string(),
                     ));
                 }
+                let post_url = self.prepare_network_url(&submission.url)?;
                 if let Ok(mut cache) = self.cache.lock() {
-                    cache.invalidate(&submission.url);
+                    cache.invalidate(&post_url);
                 }
 
                 let body = submission.body.clone().unwrap_or_default();
                 let response = self
-                    .apply_browser_headers(
-                        self.client.post(submission.url.as_str()),
-                        &submission.url,
-                    )
+                    .apply_browser_headers(self.client.post(post_url.as_str()), &post_url)
                     .header(
                         reqwest::header::CONTENT_TYPE,
                         "application/x-www-form-urlencoded",
@@ -711,7 +798,7 @@ impl HttpClient {
                         challenge: Some(info),
                     });
                 }
-                let document = fetched.into_document()?;
+                let document = fetched.into_document_with_options(self.active_parse_options())?;
                 Ok(LoadResult {
                     document,
                     status,
@@ -728,6 +815,8 @@ impl HttpClient {
         url: &Url,
         policy: CachePolicy,
     ) -> Result<(FetchResponse, bool, bool, Option<ChallengeInfo>), CoreError> {
+        let clean_url = self.prepare_network_url(url)?;
+        let url = &clean_url;
         let lookup = self
             .cache
             .lock()

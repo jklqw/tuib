@@ -729,6 +729,7 @@ fn append_parsed_subtree(dest: &mut Document, dom: &Html, root: ElementRef<'_>, 
             max_depth: DEFAULT_MAX_DOM_DEPTH,
             max_blocks: DEFAULT_MAX_BLOCKS,
             reader_pruning: false,
+            blocked_selectors: Vec::new(),
         },
     );
 

@@ -1,3 +1,4 @@
+pub mod blocker;
 pub mod cache;
 pub mod cdp;
 pub mod challenge;
@@ -17,13 +18,18 @@ pub mod sanitize;
 pub mod session;
 pub mod storage;
 
+pub use blocker::{
+    DEFAULT_BLOCKED_DOMAINS, DEFAULT_BLOCKED_SELECTORS, PrivacyConfig, SimpleSelectorRule,
+    compile_selector_rules,
+};
 pub use cache::{
     CacheConfig, CacheControl, CacheLookup, CachePolicy, CacheResponseHeaders, CacheStats,
     DEFAULT_CACHE_MAX_BYTES, DEFAULT_CACHE_MAX_ENTRIES, HttpCache,
 };
 pub use cdp::{
-    CdpConfig, CdpSolveResult, DEFAULT_CDP_TIMEOUT_SECS, discover_chromium_binary,
-    is_challenge_html, run_cdp_session, solve_challenge_url, solve_via_proxy,
+    CdpConfig, CdpSolveResult, DEFAULT_CDP_TIMEOUT_SECS, PersistentCdpManager,
+    discover_chromium_binary, is_challenge_html, run_cdp_session, solve_challenge_url,
+    solve_via_proxy,
 };
 pub use challenge::{
     ChallengeInfo, ChallengeProvider, NetscapeCookie, VerificationPayload, detect_challenge,

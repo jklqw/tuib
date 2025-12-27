@@ -2,6 +2,12 @@
 
 All notable milestones of `tui-browser`, organized by incremental development phase.
 
+## [1.5.0] — Phase 12: Persistent Keep-Alive CDP, Proxy Support, HTTPS-Only & Tracker Blocker
+- **Persistent Keep-Alive Chromium CDP (`browser-core::cdp::PersistentCdpManager`):** Reuses one warm background headless Chromium process across consecutive CDP verifications (opening/closing isolated tabs per request via `/json/new` and `/json/close`), automatically restarts if exited, and terminates cleanly on app exit or via `:cdp-stop` (`--no-cdp-keep-alive` to disable).
+- **Proxy Support (`reqwest` `socks` feature + `--proxy` / `proxy`):** Supports `http://`, `https://`, `socks5://`, and `socks5h://` proxies for both `HttpClient` and Chromium CDP (`--proxy-server`).
+- **HTTPS-Only Upgrade & Referer Stripping (`browser-core::blocker`):** `--https-only` / `https_only = true` / `:https-only` upgrades remote `http://` URLs to `https://` while exempting `localhost`/`127.0.0.1`/`[::1]`; automatic `Referer` headers are stripped by default (`strip_referer = true`).
+- **Domain, Query & CSS Tracker/Ad Blocker (`browser-core::blocker`):** Blocks 27+ built-in ad/analytics/telemetry domains + custom `blocked_domains`, strips `utm_*`/`fbclid`/`gclid` tracking parameters, and prunes ad/cookie-banner DOM elements (`[data-ad-slot]`, `.adsbygoogle`, `#cookie-banner`, plus custom `blocked_selectors`) before layout (`--no-blocker`, `:blocker`, `:privacy`).
+
 ## [1.4.0] — Phase 11: Command Palette, Address Bar Bangs & Code/Visual Yank
 - **Vim-Style Command Palette (`:` Mode, `browser-tui::palette`):** Interactive `:` command prompt in the status bar with Tab completion, command history (`Up`/`Down`), and commands including `:open`, `:tabopen`, `:cdp`, `:cdp-visible`, `:verify`, `:export md|txt`, `:download`, `:theme <default|dark|light>`, `:reader`, `:source`, `:outline`, `:yc`, `:visual`, `:clear-cache`, `:clear-cookies`, `:<line>`, and `:q`.
 - **Address Bar Bangs & Aliases (`browser-core::navigation` + `[bangs]`):** Built-in smart bangs (`!gh owner/repo`, `!cf 1900A`, `!cf 1900`, `!w`, `!crates`, `!docs`, `!mdn`, `!arxiv 2401.12345`, `!ddg`) plus custom `[bangs]` templates in `config.toml`.

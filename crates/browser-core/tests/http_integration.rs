@@ -317,3 +317,16 @@ async fn end_to_end_http_cookies_cache_304_forms_feeds_downloads_and_caps() {
     assert_eq!(rss_doc.title, "Minimal Web Weekly");
     assert_eq!(rss_doc.links.len(), 3);
 }
+
+#[tokio::test]
+async fn privacy_shield_blocks_tracker_domains_and_toggles_live() {
+    let client = HttpClient::with_defaults().unwrap();
+    let tracker = Url::parse("https://pagead2.googlesyndication.com/pagead/js").unwrap();
+    let err = client.load_document(&tracker).await.unwrap_err();
+    assert!(matches!(err, browser_core::CoreError::BlockedByTracker { .. }));
+
+    assert!(client.toggle_https_only());
+    assert!(!client.toggle_tracker_blocker());
+    assert!(client.toggle_tracker_blocker());
+    assert!(!client.shutdown_cdp().await);
+}

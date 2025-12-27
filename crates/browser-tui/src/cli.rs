@@ -92,6 +92,22 @@ pub struct Cli {
     #[arg(long, value_name = "URL")]
     pub solver_url: Option<String>,
 
+    /// Disable persistent keep-alive Chromium CDP background reuse (spawn fresh per solve)
+    #[arg(long)]
+    pub no_cdp_keep_alive: bool,
+
+    /// Route HTTP/HTTPS and Chromium CDP traffic through an HTTP/HTTPS/SOCKS5 proxy (e.g. socks5h://127.0.0.1:9050)
+    #[arg(long, value_name = "URL")]
+    pub proxy: Option<String>,
+
+    /// Automatically upgrade remote http:// URLs to https:// (exempting localhost/127.0.0.1)
+    #[arg(long)]
+    pub https_only: bool,
+
+    /// Disable built-in domain tracker blocking, tracking query stripping, and ad CSS pruning
+    #[arg(long)]
+    pub no_blocker: bool,
+
     /// Disable the in-memory LRU HTTP response cache
     #[arg(long)]
     pub no_cache: bool,

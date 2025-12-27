@@ -12,8 +12,8 @@ use std::{collections::HashMap, io, path::PathBuf, process::ExitCode, time::Dura
 
 use browser_core::{
     BookmarkStore, CacheConfig, CdpConfig, Document, ExportFormat, GlobalHistoryStore, HttpClient,
-    HttpConfig, SessionSnapshot, export_document, normalize_target, parse_verification_input,
-    sanitize_filename, unique_output_path, write_export_file,
+    HttpConfig, PrivacyConfig, SessionSnapshot, export_document, normalize_target,
+    parse_verification_input, sanitize_filename, unique_output_path, write_export_file,
 };
 use browser_widgets::{DocumentLayout, Theme, ThemePreset, ToastLevel};
 use clap::Parser;
@@ -106,12 +106,24 @@ async fn main() -> ExitCode {
 
     let data_dir = cli.data_dir.unwrap_or_else(StoragePaths::default_data_dir);
 
+    let proxy = cli.proxy.clone().or(cfg.proxy.clone());
+    let privacy = PrivacyConfig {
+        blocker_enabled: !cli.no_blocker && cfg.tracker_blocker,
+        https_only: cli.https_only || cfg.https_only,
+        strip_referer: cfg.strip_referer,
+        strip_tracking_params: cfg.strip_tracking_params,
+        blocked_domains: cfg.blocked_domains.clone(),
+        blocked_selectors: cfg.blocked_selectors.clone(),
+    };
+
     let cdp_config = CdpConfig {
         auto_solve: cli.auto_cdp || cfg.cdp_auto,
         binary: cli.cdp_binary.clone().or(cfg.cdp_binary.clone()),
         profile_dir: Some(data_dir.join("cdp-profile")),
         headless: !(cli.cdp_visible || cfg.cdp_visible),
         timeout: Duration::from_secs(cfg.cdp_timeout_secs.max(5)),
+        keep_alive: !cli.no_cdp_keep_alive && cfg.cdp_keep_alive,
+        proxy: proxy.clone(),
         solver_url: cli.solver_url.clone().or(cfg.challenge_solver_url.clone()),
     };
 
@@ -122,6 +134,8 @@ async fn main() -> ExitCode {
         cache: cache_config,
         cookie_file: cookie_file.clone(),
         cdp: cdp_config,
+        proxy,
+        privacy,
         ..Default::default()
     };
 
@@ -207,6 +221,7 @@ async fn main() -> ExitCode {
         }
     };
 
+    let _ = client.shutdown_cdp().await;
     persist_cookies_if_configured(&client, cookie_file.as_ref());
     exit
 }
@@ -670,6 +685,43 @@ fn spawn_command(
                 }
             });
             inflight.insert(tab_id, handle);
+        }
+        Command::StopCdp => {
+            let client = client.clone();
+            tokio::spawn(async move {
+                let stopped = client.shutdown_cdp().await;
+                let msg = if stopped {
+                    "Stopped persistent Chromium CDP background process".to_string()
+                } else {
+                    "No persistent Chromium CDP process is currently running".to_string()
+                };
+                let _ = tx.send(Event::App(AppEvent::StatusNote(msg)));
+            });
+        }
+        Command::ToggleHttpsOnly => {
+            let enabled = client.toggle_https_only();
+            let state_label = if enabled { "ON" } else { "OFF" };
+            let _ = tx.send(Event::App(AppEvent::StatusNote(format!(
+                "HTTPS-Only upgrade: {state_label}"
+            ))));
+        }
+        Command::ToggleBlocker => {
+            let enabled = client.toggle_tracker_blocker();
+            let state_label = if enabled { "ON" } else { "OFF" };
+            let _ = tx.send(Event::App(AppEvent::StatusNote(format!(
+                "Tracker & ad blocker: {state_label}"
+            ))));
+        }
+        Command::ShowPrivacyStatus => {
+            let p = client.privacy_snapshot();
+            let proxy = client.proxy_url().unwrap_or("direct");
+            let msg = format!(
+                "Privacy: blocker={} | https-only={} | strip-referer={} | proxy={proxy}",
+                if p.blocker_enabled { "ON" } else { "OFF" },
+                if p.https_only { "ON" } else { "OFF" },
+                if p.strip_referer { "ON" } else { "OFF" },
+            );
+            let _ = tx.send(Event::App(AppEvent::StatusNote(msg)));
         }
         Command::ApplyVerification {
             tab_id,

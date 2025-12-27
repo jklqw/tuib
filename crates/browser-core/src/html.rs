@@ -4,6 +4,7 @@ use scraper::{ElementRef, Html, Node, Selector};
 use url::Url;
 
 use crate::{
+    blocker::{SimpleSelectorRule, compile_selector_rules},
     document::{Anchor, Block, Document, Heading, InlineSpan, Link, SpanStyle, fallback_title},
     forms::{Form, FormControlKind, FormField, FormMethod, SelectOption},
     github::try_parse_github_html,
@@ -18,11 +19,12 @@ use crate::{
 pub const DEFAULT_MAX_DOM_DEPTH: usize = 128;
 pub const DEFAULT_MAX_BLOCKS: usize = 5_000;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct ParseOptions {
     pub max_depth: usize,
     pub max_blocks: usize,
     pub reader_pruning: bool,
+    pub blocked_selectors: Vec<String>,
 }
 
 impl Default for ParseOptions {
@@ -31,6 +33,7 @@ impl Default for ParseOptions {
             max_depth: DEFAULT_MAX_DOM_DEPTH,
             max_blocks: DEFAULT_MAX_BLOCKS,
             reader_pruning: false,
+            blocked_selectors: Vec::new(),
         }
     }
 }
@@ -86,6 +89,7 @@ pub(crate) fn parse_subtree(
         max_blocks: options.max_blocks,
         truncated: false,
         reader_pruning: options.reader_pruning,
+        blocked_rules: compile_selector_rules(&options.blocked_selectors),
         blocks: Vec::new(),
         links: Vec::new(),
         headings: Vec::new(),
@@ -276,6 +280,7 @@ struct DomWalker {
     max_blocks: usize,
     truncated: bool,
     reader_pruning: bool,
+    blocked_rules: Vec<SimpleSelectorRule>,
     blocks: Vec<Block>,
     links: Vec<Link>,
     headings: Vec<Heading>,
@@ -309,6 +314,7 @@ impl DomWalker {
 
     fn should_skip(&self, el: ElementRef<'_>, depth: usize) -> bool {
         should_skip_element(el)
+            || (depth > 0 && self.blocked_rules.iter().any(|r| r.matches(el)))
             || (self.reader_pruning && depth > 0 && is_reader_clutter_element(el))
     }
 

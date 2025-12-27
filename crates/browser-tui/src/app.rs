@@ -287,6 +287,10 @@ pub enum Command {
         url: Url,
         visible: bool,
     },
+    StopCdp,
+    ToggleHttpsOnly,
+    ToggleBlocker,
+    ShowPrivacyStatus,
 }
 
 #[derive(Debug)]
@@ -398,6 +402,10 @@ pub enum Message {
     AutoVerifyCdp {
         visible: bool,
     },
+    StopCdp,
+    ToggleHttpsOnly,
+    ToggleBlocker,
+    ShowPrivacyStatus,
     VerifyChar(char),
     VerifyBackspace,
     VerifyClear,
@@ -2610,6 +2618,10 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
                 visible,
             })
         }
+        Message::StopCdp => Some(Command::StopCdp),
+        Message::ToggleHttpsOnly => Some(Command::ToggleHttpsOnly),
+        Message::ToggleBlocker => Some(Command::ToggleBlocker),
+        Message::ShowPrivacyStatus => Some(Command::ShowPrivacyStatus),
         Message::OpenVerifyModal => {
             if state
                 .tabs
@@ -3344,6 +3356,10 @@ fn execute_palette_command(state: &mut AppState, raw: &str) -> Option<Command> {
             }
         }
         PaletteAction::CdpVerify { visible } => update(state, Message::AutoVerifyCdp { visible }),
+        PaletteAction::StopCdp => update(state, Message::StopCdp),
+        PaletteAction::ToggleHttpsOnly => update(state, Message::ToggleHttpsOnly),
+        PaletteAction::ToggleBlocker => update(state, Message::ToggleBlocker),
+        PaletteAction::ShowPrivacyStatus => update(state, Message::ShowPrivacyStatus),
         PaletteAction::OpenVerify => update(state, Message::OpenVerifyModal),
         PaletteAction::Export(ExportFormat::Markdown) => update(state, Message::ExportMarkdown),
         PaletteAction::Export(ExportFormat::PlainText) => update(state, Message::ExportPlainText),

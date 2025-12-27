@@ -1,4 +1,4 @@
-# tui-browser (v1.4.0)
+# tui-browser (v1.5.0)
 
 A lightweight, fast, keyboard-first (with optional mouse support) terminal web browser in Rust inspired by Basalt's clean three-crate architecture.
 
@@ -9,6 +9,12 @@ A lightweight, fast, keyboard-first (with optional mouse support) terminal web b
 | `crates/browser-core` | Pure domain logic with **zero UI/terminal dependencies**: pure-Rust TLS HTTP/file fetcher + streaming downloads (`reqwest`), session `CookieStore`, bounded LRU `HttpCache` (`Cache-Control` / `ETag` / `304`), HTML5-to-IR parser (`scraper`), native RSS 2.0 & Atom feed parser (`feed.rs`), forms (`GET`/`POST`), reversible heuristic Reader Mode & View Source, Markdown/Plain-Text exporter (`export.rs`), open-tabs `SessionSnapshot` (`session.rs`), persistent JSONL bookmarks & history (`0600` perms), fuzzy search, and ANSI/DCS/BiDi sanitizer. |
 | `crates/browser-widgets` | Reusable `ratatui` widgets with unified role-based `Theme` styling and mouse hit-testing: `unicode-width` `DocumentLayout` & `LayoutCache`, `DocumentView`, `TabBar`, collapsible `OutlinePane`, `AddressBar`, `StatusBar`, `PickerModal`, `HelpModal`, `Toast`, and Vimium link hints. |
 | `crates/browser-tui` | Binary shell: async Elm-style (TEA) event loop, panic-safe terminal & mouse lifecycle guard, `TabManager` with session restore, layered TOML config + CLI overrides, custom keybinding validation, built-in `about:*` pages, and shell-free OS handoff. |
+
+## What's New in `v1.5.0`
+
+- **Persistent Keep-Alive Chromium CDP (`PersistentCdpManager`):** Keeps one headless Chromium process warm across CDP solves (opening/closing isolated tabs per page) for instant repeat verification, with clean shutdown on exit or `:cdp-stop` (`--no-cdp-keep-alive` to disable).
+- **Proxy, HTTPS-Only & Referer Stripping:** Route HTTP and CDP traffic through `--proxy socks5h://127.0.0.1:9050` (or `proxy` in `config.toml`), enable `--https-only` / `:https-only` (loopback-exempt), and strip automatic `Referer` headers by default.
+- **Domain, Query & CSS Tracker/Ad Blocker (`browser-core::blocker`):** Blocks ad/analytics domains, strips `utm_*`/`fbclid`/`gclid` query params, and prunes ad/cookie-banner elements before layout (live toggle via `:blocker`, inspect via `:privacy`, disable via `--no-blocker`).
 
 ## What's New in `v1.4.0`
 

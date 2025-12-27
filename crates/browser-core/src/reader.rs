@@ -50,10 +50,11 @@ pub fn extract_reader_document(html: &str, page_url: Option<&Url>) -> Document {
         max_depth: DEFAULT_MAX_DOM_DEPTH,
         max_blocks: DEFAULT_MAX_BLOCKS,
         reader_pruning: true,
+        blocked_selectors: Vec::new(),
     };
 
     if let Some(root) = select_best_content_root(&dom) {
-        let mut doc = parse_subtree(&dom, root, page_url, options);
+        let mut doc = parse_subtree(&dom, root, page_url, options.clone());
         if !doc.blocks.is_empty() {
             doc.source_html = Some(html.to_string());
             return doc;

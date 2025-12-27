@@ -226,6 +226,7 @@ fn survives_deeply_nested_dom_without_stack_overflow() {
             max_depth: 64,
             max_blocks: 500,
             reader_pruning: false,
+            blocked_selectors: Vec::new(),
         },
     );
     assert_eq!(doc.title, "Untitled");
@@ -415,6 +416,7 @@ fn caps_enormous_documents_and_strips_advanced_terminal_injections() {
             max_depth: 64,
             max_blocks: 50,
             reader_pruning: false,
+            blocked_selectors: Vec::new(),
         },
     );
     assert_eq!(doc.title, "Spec");
@@ -550,4 +552,33 @@ fn renders_mathjax_v2_v3_katex_github_math_and_mathml_without_duplication() {
         .filter(|b| matches!(b, Block::MathBlock { .. }))
         .count();
     assert!(math_blocks >= 3, "expected at least 3 display MathBlocks");
+}
+
+#[test]
+fn privacy_blocker_prunes_ad_and_cookie_banner_elements_before_layout() {
+    let html = r#"
+    <!DOCTYPE html>
+    <html>
+      <head><title>Clean Article</title></head>
+      <body>
+        <div id="cookie-banner"><p>Accept all tracking cookies!</p></div>
+        <div class="adsbygoogle" data-ad-slot="999"><p>Buy Cheap Watches</p></div>
+        <main><h1>Real Story</h1><p>Useful technical content stays intact.</p></main>
+      </body>
+    </html>
+    "#;
+    let privacy = browser_core::PrivacyConfig::default();
+    let doc = parse_html_with_options(
+        html,
+        None,
+        ParseOptions {
+            blocked_selectors: privacy.active_blocked_selectors(),
+            ..Default::default()
+        },
+    );
+    let summary = doc.debug_summary();
+    assert!(summary.contains("Real Story"));
+    assert!(summary.contains("Useful technical content stays intact."));
+    assert!(!summary.contains("Accept all tracking cookies!"));
+    assert!(!summary.contains("Buy Cheap Watches"));
 }

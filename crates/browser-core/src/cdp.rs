@@ -34,6 +34,10 @@ pub struct CdpConfig {
     pub headless: bool,
     /// Maximum wait time for a challenge to clear before timing out.
     pub timeout: Duration,
+    /// Keep one headless Chromium process warm across CDP fetches to eliminate cold-start lag.
+    pub keep_alive: bool,
+    /// Optional HTTP/SOCKS5 proxy URL forwarded to Chromium via `--proxy-server`.
+    pub proxy: Option<String>,
     /// Optional FlareSolverr-compatible HTTP proxy URL (e.g. `http://127.0.0.1:8191/v1`).
     pub solver_url: Option<String>,
 }
@@ -46,8 +50,146 @@ impl Default for CdpConfig {
             profile_dir: None,
             headless: true,
             timeout: Duration::from_secs(DEFAULT_CDP_TIMEOUT_SECS),
+            keep_alive: true,
+            proxy: None,
             solver_url: None,
         }
+    }
+}
+
+/// Manages a reusable background headless Chromium instance so consecutive CDP fetches
+/// reuse the same warm browser process and open/close isolated tabs per request.
+#[derive(Debug, Default)]
+pub struct PersistentCdpManager {
+    active: Option<RunningChromium>,
+}
+
+#[derive(Debug)]
+struct RunningChromium {
+    child: Child,
+    port: u16,
+    binary: PathBuf,
+    proxy: Option<String>,
+}
+
+impl Drop for PersistentCdpManager {
+    fn drop(&mut self) {
+        if let Some(ref mut running) = self.active {
+            let _ = running.child.start_kill();
+        }
+    }
+}
+
+impl PersistentCdpManager {
+    pub fn new() -> Self {
+        Self { active: None }
+    }
+
+    pub fn is_running(&mut self) -> bool {
+        if let Some(ref mut running) = self.active {
+            match running.child.try_wait() {
+                Ok(None) => return true,
+                _ => self.active = None,
+            }
+        }
+        false
+    }
+
+    pub async fn shutdown(&mut self) -> bool {
+        if let Some(mut running) = self.active.take() {
+            let _ = running.child.kill().await;
+            return true;
+        }
+        false
+    }
+
+    /// Solves `url` using the persistent headless Chromium instance when `config.keep_alive && config.headless`,
+    /// or falls back to an ephemeral Chromium instance (or configured solver proxy) otherwise.
+    pub async fn solve_url(
+        &mut self,
+        url: &Url,
+        config: &CdpConfig,
+    ) -> Result<CdpSolveResult, CoreError> {
+        if !matches!(url.scheme(), "http" | "https") {
+            return Err(CoreError::UnsupportedScheme(url.scheme().to_string()));
+        }
+
+        if let Some(ref solver_url) = config.solver_url
+            && !solver_url.trim().is_empty()
+        {
+            return solve_via_proxy(url, solver_url.trim(), config.timeout).await;
+        }
+
+        if !config.keep_alive || !config.headless {
+            return solve_via_local_chromium(url, config).await;
+        }
+
+        let port = self.ensure_warm_chromium(config).await?;
+        let http = local_cdp_http_client()?;
+        let (target_id, ws_url) = open_cdp_tab(&http, port, Duration::from_secs(6)).await?;
+        let result = run_cdp_session_inner(&ws_url, url, config.timeout, true, false).await;
+        close_cdp_tab(&http, port, &target_id).await;
+
+        match result {
+            Ok(mut solved) => {
+                solved.engine_label = "Chromium CDP (warm keep-alive)".to_string();
+                Ok(solved)
+            }
+            Err(err) => {
+                if !self.is_running() {
+                    self.active = None;
+                }
+                Err(err)
+            }
+        }
+    }
+
+    async fn ensure_warm_chromium(&mut self, config: &CdpConfig) -> Result<u16, CoreError> {
+        let binary = discover_chromium_binary(config.binary.as_deref()).ok_or_else(|| {
+            CoreError::Http(
+                "no Chromium/Chrome binary found (install chromium/google-chrome or set --cdp-binary)"
+                    .to_string(),
+            )
+        })?;
+
+        let needs_restart = match self.active.as_mut() {
+            Some(running) => {
+                let exited = !matches!(running.child.try_wait(), Ok(None));
+                exited || running.binary != binary || running.proxy != config.proxy
+            }
+            None => true,
+        };
+
+        if !needs_restart && let Some(ref running) = self.active {
+            return Ok(running.port);
+        }
+
+        let _ = self.shutdown().await;
+        let port = pick_loopback_port()?;
+        let profile_dir = prepare_profile_dir(config.profile_dir.as_deref())?;
+        let child = spawn_chromium_process(
+            &binary,
+            port,
+            &profile_dir,
+            true,
+            config.proxy.as_deref(),
+        )?;
+
+        let http = local_cdp_http_client()?;
+        let ready = wait_for_cdp_ready(&http, port, Duration::from_secs(10)).await;
+        if let Err(err) = ready {
+            let mut c = child;
+            let _ = c.kill().await;
+            return Err(err);
+        }
+
+        self.active = Some(RunningChromium {
+            child,
+            port,
+            binary,
+            proxy: config.proxy.clone(),
+        });
+        Ok(port)
     }
 }
 
@@ -202,10 +344,43 @@ async fn solve_via_local_chromium(
 
     let port = pick_loopback_port()?;
     let profile_dir = prepare_profile_dir(config.profile_dir.as_deref())?;
+    let child = spawn_chromium_process(
+        &binary,
+        port,
+        &profile_dir,
+        config.headless,
+        config.proxy.as_deref(),
+    )?;
+    let mut guard = ChildGuard { child };
 
-    let mut cmd = Command::new(&binary);
-    if config.headless {
+    let http = local_cdp_http_client()?;
+    let ws_url = wait_for_cdp_page_ws(&http, port, Duration::from_secs(10)).await?;
+    let effective_timeout = if config.headless {
+        config.timeout
+    } else {
+        config.timeout.max(Duration::from_secs(60))
+    };
+
+    let result = run_cdp_session(&ws_url, url, effective_timeout, config.headless).await;
+    let _ = guard.child.kill().await;
+    result
+}
+
+fn spawn_chromium_process(
+    binary: &Path,
+    port: u16,
+    profile_dir: &Path,
+    headless: bool,
+    proxy: Option<&str>,
+) -> Result<Child, CoreError> {
+    let mut cmd = Command::new(binary);
+    if headless {
         cmd.arg("--headless=new");
+    }
+    if let Some(proxy_url) = proxy
+        && !proxy_url.trim().is_empty()
+    {
+        cmd.arg(format!("--proxy-server={}", proxy_url.trim()));
     }
     cmd.arg("--disable-blink-features=AutomationControlled")
         .arg("--no-first-run")
@@ -224,30 +399,70 @@ async fn solve_via_local_chromium(
         .stdout(Stdio::null())
         .stderr(Stdio::null());
 
-    let child = cmd.spawn().map_err(|e| {
+    cmd.spawn().map_err(|e| {
         CoreError::Http(format!(
             "failed to launch Chromium ({}): {e}",
             binary.display()
         ))
-    })?;
-    let mut guard = ChildGuard { child };
+    })
+}
 
-    let http = reqwest::Client::builder()
+fn local_cdp_http_client() -> Result<reqwest::Client, CoreError> {
+    reqwest::Client::builder()
+        .no_proxy()
         .connect_timeout(Duration::from_secs(2))
         .timeout(Duration::from_secs(4))
         .build()
-        .map_err(|e| CoreError::Http(e.to_string()))?;
+        .map_err(|e| CoreError::Http(e.to_string()))
+}
 
-    let ws_url = wait_for_cdp_page_ws(&http, port, Duration::from_secs(10)).await?;
-    let effective_timeout = if config.headless {
-        config.timeout
-    } else {
-        config.timeout.max(Duration::from_secs(60))
-    };
+async fn wait_for_cdp_ready(
+    http: &reqwest::Client,
+    port: u16,
+    max_wait: Duration,
+) -> Result<(), CoreError> {
+    let deadline = Instant::now() + max_wait;
+    let ver_url = format!("http://127.0.0.1:{port}/json/version");
+    while Instant::now() < deadline {
+        if let Ok(resp) = http.get(&ver_url).send().await
+            && resp.status().is_success()
+        {
+            return Ok(());
+        }
+        sleep(Duration::from_millis(120)).await;
+    }
+    Err(CoreError::Http(format!(
+        "timed out waiting for Chromium CDP on 127.0.0.1:{port}"
+    )))
+}
 
-    let result = run_cdp_session(&ws_url, url, effective_timeout, config.headless).await;
-    let _ = guard.child.kill().await;
-    result
+async fn open_cdp_tab(
+    http: &reqwest::Client,
+    port: u16,
+    max_wait: Duration,
+) -> Result<(String, String), CoreError> {
+    let deadline = Instant::now() + max_wait;
+    let new_url = format!("http://127.0.0.1:{port}/json/new?about:blank");
+    while Instant::now() < deadline {
+        if let Ok(resp) = http.put(&new_url).send().await
+            && resp.status().is_success()
+            && let Ok(text) = resp.text().await
+            && let Ok(val) = serde_json::from_str::<Value>(&text)
+            && let Some(id) = val.get("id").and_then(Value::as_str)
+            && let Some(ws) = val.get("webSocketDebuggerUrl").and_then(Value::as_str)
+        {
+            return Ok((id.to_string(), ws.to_string()));
+        }
+        sleep(Duration::from_millis(120)).await;
+    }
+    Err(CoreError::Http(format!(
+        "failed to open isolated Chromium tab on 127.0.0.1:{port}"
+    )))
+}
+
+async fn close_cdp_tab(http: &reqwest::Client, port: u16, target_id: &str) {
+    let close_url = format!("http://127.0.0.1:{port}/json/close/{target_id}");
+    let _ = http.get(&close_url).send().await;
 }
 
 fn pick_loopback_port() -> Result<u16, CoreError> {
@@ -319,6 +534,16 @@ pub async fn run_cdp_session(
     target_url: &Url,
     max_wait: Duration,
     headless: bool,
+) -> Result<CdpSolveResult, CoreError> {
+    run_cdp_session_inner(ws_url, target_url, max_wait, headless, true).await
+}
+
+async fn run_cdp_session_inner(
+    ws_url: &str,
+    target_url: &Url,
+    max_wait: Duration,
+    headless: bool,
+    close_browser: bool,
 ) -> Result<CdpSolveResult, CoreError> {
     let mut cdp = CdpSession::connect(ws_url).await?;
 
@@ -435,7 +660,9 @@ pub async fn run_cdp_session(
             continue;
         }
 
-        let _ = cdp.call("Browser.close", json!({})).await;
+        if close_browser {
+            let _ = cdp.call("Browser.close", json!({})).await;
+        }
         let mode_str = if headless { "headless" } else { "visible" };
         return Ok(CdpSolveResult {
             final_url: last_url,
@@ -446,7 +673,9 @@ pub async fn run_cdp_session(
         });
     }
 
-    let _ = cdp.call("Browser.close", json!({})).await;
+    if close_browser {
+        let _ = cdp.call("Browser.close", json!({})).await;
+    }
     if is_challenge_html(&last_html) {
         let hint = if headless {
             "Cloudflare interactive challenge did not auto-clear in headless mode (try V -> Ctrl+i for visible CDP window)"

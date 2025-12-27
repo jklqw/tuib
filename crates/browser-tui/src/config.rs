@@ -132,8 +132,24 @@ pub struct AppConfig {
     pub cdp_visible: bool,
     /// Maximum seconds to wait for Chromium CDP verification to clear a challenge.
     pub cdp_timeout_secs: u64,
+    /// Keep one background headless Chromium CDP process warm across requests (default: true).
+    pub cdp_keep_alive: bool,
     /// Optional FlareSolverr-compatible POST /v1 solver URL (e.g. `"http://127.0.0.1:8191/v1"`).
     pub challenge_solver_url: Option<String>,
+    /// Optional HTTP/HTTPS/SOCKS5 proxy URL (e.g. `"socks5h://127.0.0.1:9050"`).
+    pub proxy: Option<String>,
+    /// Automatically upgrade remote `http://` URLs to `https://` (exempts localhost/loopback).
+    pub https_only: bool,
+    /// Strip automatic HTTP `Referer` headers on navigation and redirects.
+    pub strip_referer: bool,
+    /// Enable domain tracker blocking, tracking query param stripping, and ad CSS pruning.
+    pub tracker_blocker: bool,
+    /// Strip `utm_*`, `fbclid`, `gclid`, and related marketing query parameters.
+    pub strip_tracking_params: bool,
+    /// Extra domains to block in addition to built-in tracker domains.
+    pub blocked_domains: Vec<String>,
+    /// Extra simple CSS selectors (`#id`, `.class`, `[attr]`) to strip before layout.
+    pub blocked_selectors: Vec<String>,
     /// Custom address-bar `!bang` aliases (e.g. `so = "https://stackoverflow.com/search?q={query}"`).
     pub bangs: HashMap<String, String>,
     pub theme: ThemeConfig,
@@ -160,7 +176,15 @@ impl Default for AppConfig {
             cdp_binary: None,
             cdp_visible: false,
             cdp_timeout_secs: DEFAULT_CDP_TIMEOUT_SECS,
+            cdp_keep_alive: true,
             challenge_solver_url: None,
+            proxy: None,
+            https_only: false,
+            strip_referer: true,
+            tracker_blocker: true,
+            strip_tracking_params: true,
+            blocked_domains: Vec::new(),
+            blocked_selectors: Vec::new(),
             bangs: HashMap::new(),
             theme: ThemeConfig {
                 preset: Some("default".to_string()),

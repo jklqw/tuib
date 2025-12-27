@@ -22,4 +22,7 @@ pub enum CoreError {
 
     #[error("response exceeded maximum allowed size ({limit_bytes} bytes)")]
     ResponseTooLarge { limit_bytes: usize },
+
+    #[error("blocked by privacy/tracker shield: {host}")]
+    BlockedByTracker { host: String },
 }
