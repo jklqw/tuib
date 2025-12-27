@@ -1,8 +1,11 @@
+use std::collections::HashMap;
+
 use scraper::{ElementRef, Html, Node, Selector};
 use url::Url;
 
 use crate::{
     document::{Anchor, Block, Document, Heading, InlineSpan, Link, SpanStyle, fallback_title},
+    forms::{Form, FormControlKind, FormField, FormMethod, SelectOption},
     reader::is_reader_clutter_element,
     sanitize::{sanitize_inline_text, sanitize_terminal_text},
 };
@@ -25,7 +28,7 @@ impl Default for ParseOptions {
 }
 
 /// Parses an HTML5 string into a render-agnostic [`Document`] IR, resolving links
-/// against `page_url` (and honoring `<base href="...">` if present).
+/// and form actions against `page_url` (and honoring `<base href="...">` if present).
 pub fn parse_html(html: &str, page_url: Option<&Url>) -> Document {
     parse_html_with_options(html, page_url, ParseOptions::default())
 }
@@ -47,8 +50,6 @@ pub fn parse_html_with_options(
     doc
 }
 
-/// Parses a chosen DOM subtree (such as an `<article>` or `<main>` candidate for Reader Mode)
-/// while inheriting `<title>` and `<base href>` from the full parsed [`Html`] document.
 pub(crate) fn parse_subtree(
     dom: &Html,
     root: ElementRef<'_>,
@@ -59,8 +60,10 @@ pub(crate) fn parse_subtree(
     let title = extract_title(dom)
         .filter(|t| !t.is_empty())
         .unwrap_or_else(|| fallback_title(page_url, "Untitled"));
+    let labels_by_for = collect_for_labels(dom);
 
     let mut parser = DomWalker {
+        page_url: page_url.cloned(),
         base_url,
         max_depth: options.max_depth,
         reader_pruning: options.reader_pruning,
@@ -68,6 +71,11 @@ pub(crate) fn parse_subtree(
         links: Vec::new(),
         headings: Vec::new(),
         anchors: Vec::new(),
+        forms: Vec::new(),
+        form_fields: Vec::new(),
+        current_form_id: None,
+        current_label_text: None,
+        labels_by_for,
         inline: InlineBuilder::default(),
     };
 
@@ -81,8 +89,26 @@ pub(crate) fn parse_subtree(
         links: parser.links,
         headings: parser.headings,
         anchors: parser.anchors,
+        forms: parser.forms,
+        form_fields: parser.form_fields,
         source_html: None,
     }
+}
+
+fn collect_for_labels(dom: &Html) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    let sel = Selector::parse("label[for]").expect("static selector");
+    for el in dom.select(&sel) {
+        if let Some(for_id) = el.value().attr("for") {
+            let key = sanitize_inline_text(for_id).trim().to_string();
+            let raw_text: String = el.text().collect();
+            let text = collapse_inline_whitespace(&sanitize_inline_text(&raw_text));
+            if !key.is_empty() && !text.is_empty() {
+                map.entry(key).or_insert(text);
+            }
+        }
+    }
+    map
 }
 
 pub(crate) fn resolve_base_url(dom: &Html, page_url: Option<&Url>) -> Option<Url> {
@@ -210,6 +236,7 @@ impl InlineBuilder {
 }
 
 struct DomWalker {
+    page_url: Option<Url>,
     base_url: Option<Url>,
     max_depth: usize,
     reader_pruning: bool,
@@ -217,6 +244,11 @@ struct DomWalker {
     links: Vec<Link>,
     headings: Vec<Heading>,
     anchors: Vec<Anchor>,
+    forms: Vec<Form>,
+    form_fields: Vec<FormField>,
+    current_form_id: Option<usize>,
+    current_label_text: Option<String>,
+    labels_by_for: HashMap<String, String>,
     inline: InlineBuilder,
 }
 
@@ -232,7 +264,6 @@ impl DomWalker {
         if should_skip_element(el) {
             return true;
         }
-        // Never skip the selected root (depth == 0) in reader mode; prune noisy descendants.
         if self.reader_pruning && depth > 0 && is_reader_clutter_element(el) {
             return true;
         }
@@ -276,6 +307,75 @@ impl DomWalker {
         self.base_url
             .as_ref()
             .and_then(|base| base.join(trimmed).ok())
+    }
+
+    fn resolve_form_action(&self, raw_action: Option<&str>) -> Url {
+        if let Some(raw) = raw_action
+            && let Some(resolved) = self.resolve_href(raw)
+        {
+            return resolved;
+        }
+        self.page_url
+            .clone()
+            .or_else(|| self.base_url.clone())
+            .unwrap_or_else(|| Url::parse("about:blank").expect("static url"))
+    }
+
+    fn ensure_active_form(&mut self) -> usize {
+        if let Some(id) = self.current_form_id {
+            return id;
+        }
+        let id = self.forms.len();
+        self.forms.push(Form {
+            id,
+            action: self.resolve_form_action(None),
+            method: FormMethod::Get,
+        });
+        id
+    }
+
+    fn resolve_field_label(&self, el: ElementRef<'_>, fallback_name: &str) -> String {
+        if let Some(id_attr) = el.value().attr("id") {
+            let key = sanitize_inline_text(id_attr).trim().to_string();
+            if let Some(lbl) = self.labels_by_for.get(&key) {
+                return lbl.clone();
+            }
+        }
+        if let Some(aria) = el.value().attr("aria-label") {
+            let clean = collapse_inline_whitespace(&sanitize_inline_text(aria));
+            if !clean.is_empty() {
+                return clean;
+            }
+        }
+        if let Some(ref enclosing) = self.current_label_text
+            && !enclosing.is_empty()
+        {
+            return enclosing.clone();
+        }
+        if let Some(ph) = el.value().attr("placeholder") {
+            let clean = collapse_inline_whitespace(&sanitize_inline_text(ph));
+            if !clean.is_empty() {
+                return clean;
+            }
+        }
+        fallback_name.to_string()
+    }
+
+    fn register_form_field(&mut self, name: String, label: String, kind: FormControlKind) {
+        let form_id = self.ensure_active_form();
+        let field_id = self.form_fields.len();
+        let visible = kind.is_visible();
+        self.form_fields.push(FormField {
+            id: field_id,
+            form_id,
+            name,
+            label,
+            kind,
+        });
+        if visible {
+            self.flush_paragraph();
+            self.blocks.push(Block::FormControl { field_id });
+        }
     }
 
     fn walk_element(&mut self, el: ElementRef<'_>, ctx: InlineCtx, depth: usize) {
@@ -366,6 +466,98 @@ impl DomWalker {
                     self.blocks.push(table_block);
                 }
             }
+            "form" => {
+                self.flush_paragraph();
+                self.record_anchor(el, self.blocks.len());
+                let form_id = self.forms.len();
+                let action = self.resolve_form_action(el.value().attr("action"));
+                let method = FormMethod::from_attr(el.value().attr("method"));
+                self.forms.push(Form {
+                    id: form_id,
+                    action,
+                    method,
+                });
+                let prev_form = self.current_form_id.replace(form_id);
+                self.walk_children(el, ctx, depth + 1);
+                self.flush_paragraph();
+                self.current_form_id = prev_form;
+            }
+            "label" => {
+                // Capture direct text of `<label>` so nested `<input>` controls inherit it.
+                let direct = collect_direct_text(el);
+                let prev = self.current_label_text.clone();
+                if !direct.is_empty() {
+                    self.current_label_text = Some(direct);
+                }
+                let has_nested_control = contains_form_control(el);
+                if has_nested_control {
+                    self.walk_children_controls_only(el, ctx, depth + 1);
+                } else {
+                    self.walk_children(el, ctx, depth + 1);
+                }
+                self.current_label_text = prev;
+            }
+            "input" => {
+                self.handle_input_element(el);
+            }
+            "textarea" => {
+                let name = sanitize_inline_text(el.value().attr("name").unwrap_or(""))
+                    .trim()
+                    .to_string();
+                let placeholder =
+                    collapse_inline_whitespace(&sanitize_inline_text(el.value().attr("placeholder").unwrap_or("")));
+                let raw: String = el.text().collect();
+                let value = collapse_inline_whitespace(&sanitize_inline_text(&raw));
+                let label = self.resolve_field_label(el, &name);
+                self.register_form_field(
+                    name,
+                    label,
+                    FormControlKind::Text { value, placeholder },
+                );
+            }
+            "select" => {
+                let name = sanitize_inline_text(el.value().attr("name").unwrap_or(""))
+                    .trim()
+                    .to_string();
+                let label = self.resolve_field_label(el, &name);
+                let (options, selected) = extract_select_options(el);
+                if !options.is_empty() {
+                    self.register_form_field(
+                        name,
+                        label,
+                        FormControlKind::Select { options, selected },
+                    );
+                }
+            }
+            "button" => {
+                let btn_type = el
+                    .value()
+                    .attr("type")
+                    .map(|s| s.trim().to_ascii_lowercase())
+                    .unwrap_or_else(|| "submit".to_string());
+                if btn_type == "submit" && self.current_form_id.is_some() {
+                    let name = sanitize_inline_text(el.value().attr("name").unwrap_or(""))
+                        .trim()
+                        .to_string();
+                    let value = sanitize_inline_text(el.value().attr("value").unwrap_or(""));
+                    let raw: String = el.text().collect();
+                    let mut label = collapse_inline_whitespace(&sanitize_inline_text(&raw));
+                    if label.is_empty() {
+                        label = if !value.is_empty() {
+                            value.clone()
+                        } else {
+                            "Submit".to_string()
+                        };
+                    }
+                    self.register_form_field(
+                        name,
+                        label.clone(),
+                        FormControlKind::Submit { label, value },
+                    );
+                } else {
+                    self.walk_children(el, ctx, depth + 1);
+                }
+            }
             "p" => {
                 self.flush_paragraph();
                 self.record_anchor(el, self.blocks.len());
@@ -374,7 +566,7 @@ impl DomWalker {
             }
             "div" | "section" | "article" | "main" | "header" | "footer" | "nav" | "aside"
             | "figure" | "figcaption" | "details" | "summary" | "address" | "dl" | "dt" | "dd"
-            | "body" | "html" | "form" | "fieldset" => {
+            | "body" | "html" | "fieldset" => {
                 self.flush_paragraph();
                 self.record_anchor(el, self.blocks.len());
                 self.walk_children(el, ctx, depth + 1);
@@ -415,6 +607,103 @@ impl DomWalker {
         }
     }
 
+    fn handle_input_element(&mut self, el: ElementRef<'_>) {
+        let input_type = el
+            .value()
+            .attr("type")
+            .map(|s| s.trim().to_ascii_lowercase())
+            .unwrap_or_else(|| "text".to_string());
+        let name = sanitize_inline_text(el.value().attr("name").unwrap_or(""))
+            .trim()
+            .to_string();
+        let value = sanitize_inline_text(el.value().attr("value").unwrap_or(""));
+        let placeholder = collapse_inline_whitespace(&sanitize_inline_text(
+            el.value().attr("placeholder").unwrap_or(""),
+        ));
+
+        match input_type.as_str() {
+            "hidden" => {
+                self.register_form_field(name, String::new(), FormControlKind::Hidden { value });
+            }
+            "password" => {
+                let label = self.resolve_field_label(el, &name);
+                self.register_form_field(
+                    name,
+                    label,
+                    FormControlKind::Password { value, placeholder },
+                );
+            }
+            "checkbox" => {
+                let checked = el.value().attr("checked").is_some();
+                let submit_val = if value.is_empty() {
+                    "on".to_string()
+                } else {
+                    value
+                };
+                let label = self.resolve_field_label(el, &name);
+                self.register_form_field(
+                    name,
+                    label,
+                    FormControlKind::Checkbox {
+                        checked,
+                        value: submit_val,
+                    },
+                );
+            }
+            "radio" => {
+                let checked = el.value().attr("checked").is_some();
+                let submit_val = if value.is_empty() {
+                    "on".to_string()
+                } else {
+                    value
+                };
+                let fallback = if !submit_val.is_empty() {
+                    submit_val.as_str()
+                } else {
+                    name.as_str()
+                };
+                let label = self.resolve_field_label(el, fallback);
+                self.register_form_field(
+                    name,
+                    label,
+                    FormControlKind::Radio {
+                        checked,
+                        value: submit_val,
+                    },
+                );
+            }
+            "submit" | "image" => {
+                let label = if !value.is_empty() {
+                    value.clone()
+                } else if let Some(alt) = el.value().attr("alt") {
+                    let clean = collapse_inline_whitespace(&sanitize_inline_text(alt));
+                    if clean.is_empty() {
+                        "Submit".to_string()
+                    } else {
+                        clean
+                    }
+                } else {
+                    "Submit".to_string()
+                };
+                self.register_form_field(
+                    name,
+                    label.clone(),
+                    FormControlKind::Submit { label, value },
+                );
+            }
+            "reset" | "button" | "file" => {}
+            _ => {
+                // text, search, email, url, tel, number, etc.
+                let label = self.resolve_field_label(el, &name);
+                self.register_form_field(
+                    name,
+                    label,
+                    FormControlKind::Text { value, placeholder },
+                );
+            }
+        }
+    }
+
     fn walk_children(&mut self, el: ElementRef<'_>, ctx: InlineCtx, depth: usize) {
         if depth > self.max_depth {
             return;
@@ -430,6 +719,19 @@ impl DomWalker {
                     }
                 }
                 _ => {}
+            }
+        }
+    }
+
+    fn walk_children_controls_only(&mut self, el: ElementRef<'_>, ctx: InlineCtx, depth: usize) {
+        if depth > self.max_depth {
+            return;
+        }
+        for child in el.children() {
+            if let Node::Element(_) = child.value()
+                && let Some(child_el) = ElementRef::wrap(child)
+            {
+                self.walk_element(child_el, ctx.clone(), depth);
             }
         }
     }
@@ -654,6 +956,61 @@ impl DomWalker {
     }
 }
 
+fn collect_direct_text(el: ElementRef<'_>) -> String {
+    let mut parts = Vec::new();
+    for child in el.children() {
+        if let Node::Text(t) = child.value() {
+            let clean = collapse_inline_whitespace(&sanitize_inline_text(t));
+            if !clean.is_empty() {
+                parts.push(clean);
+            }
+        }
+    }
+    parts.join(" ")
+}
+
+fn contains_form_control(el: ElementRef<'_>) -> bool {
+    for child in el.children() {
+        if let Some(child_el) = ElementRef::wrap(child) {
+            let tag = child_el.value().name().to_ascii_lowercase();
+            if matches!(tag.as_str(), "input" | "textarea" | "select" | "button")
+                || contains_form_control(child_el)
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn extract_select_options(select_el: ElementRef<'_>) -> (Vec<SelectOption>, usize) {
+    let mut options = Vec::new();
+    let mut selected = 0usize;
+    let opt_sel = Selector::parse("option").expect("static selector");
+    for opt in select_el.select(&opt_sel) {
+        let raw_label: String = opt.text().collect();
+        let label = collapse_inline_whitespace(&sanitize_inline_text(&raw_label));
+        let value = opt
+            .value()
+            .attr("value")
+            .map(sanitize_inline_text)
+            .unwrap_or_else(|| label.clone());
+        let display = if label.is_empty() {
+            value.clone()
+        } else {
+            label
+        };
+        if opt.value().attr("selected").is_some() {
+            selected = options.len();
+        }
+        options.push(SelectOption {
+            value,
+            label: display,
+        });
+    }
+    (options, selected)
+}
+
 fn collect_direct_table_rows<'a>(el: ElementRef<'a>, out: &mut Vec<ElementRef<'a>>) {
     for child in el.children() {
         let Some(child_el) = ElementRef::wrap(child) else {
@@ -793,6 +1150,6 @@ fn collect_link_text_from_block<'a>(
                 }
             }
         }
-        Block::CodeBlock { .. } | Block::Rule => {}
+        Block::CodeBlock { .. } | Block::FormControl { .. } | Block::Rule => {}
     }
 }

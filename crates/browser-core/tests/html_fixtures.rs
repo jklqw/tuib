@@ -297,3 +297,81 @@ fn reader_mode_strips_nav_sidebar_footer_and_preserves_article_reversibly() {
     // Original full document remains untouched (reversible toggle).
     assert!(full.debug_summary().contains("Buy MegaCloud Enterprise Today!"));
 }
+
+
+#[test]
+fn parses_and_serializes_get_and_post_html_forms() {
+    use browser_core::{FormControlKind, FormMethod, build_submission, select_radio, toggle_checkbox};
+
+    let url = Url::parse("https://lite.example.org/index.html").unwrap();
+    let mut doc = parse_html(&fixture("forms.html"), Some(&url));
+
+    assert_eq!(doc.forms.len(), 2);
+    assert_eq!(doc.forms[0].method, FormMethod::Get);
+    assert_eq!(doc.forms[0].action.as_str(), "https://lite.example.org/lite/");
+    assert_eq!(doc.forms[1].method, FormMethod::Post);
+    assert_eq!(doc.forms[1].action.as_str(), "https://lite.example.org/session/login");
+
+    // Edit search box (field 0) and submit GET form
+    *doc.form_fields[0].text_value_mut().unwrap() = "rust tui browser".to_string();
+    let get_sub = build_submission(&doc.forms[0], &doc.form_fields, Some(1)).unwrap();
+    assert_eq!(
+        get_sub.url.as_str(),
+        "https://lite.example.org/lite/?q=rust+tui+browser"
+    );
+    assert!(get_sub.body.is_none());
+
+    // Hidden CSRF field is present in form_fields but not rendered as a Block::FormControl
+    assert!(matches!(doc.form_fields[2].kind, FormControlKind::Hidden { ref value } if value == "abc987"));
+    assert!(
+        !doc.blocks
+            .iter()
+            .any(|b| matches!(b, Block::FormControl { field_id: 2 }))
+    );
+
+    // Fill password, check remember, switch radio to "light", cycle select to "eu", and submit POST
+    let pw_id = doc
+        .form_fields
+        .iter()
+        .find(|f| f.name == "password")
+        .unwrap()
+        .id;
+    *doc.form_fields[pw_id].text_value_mut().unwrap() = "hunter2".to_string();
+
+    let cb_id = doc
+        .form_fields
+        .iter()
+        .find(|f| f.name == "remember")
+        .unwrap()
+        .id;
+    assert!(toggle_checkbox(&mut doc.form_fields, cb_id));
+
+    let light_id = doc
+        .form_fields
+        .iter()
+        .find(|f| matches!(&f.kind, FormControlKind::Radio { value, .. } if value == "light"))
+        .unwrap()
+        .id;
+    assert!(select_radio(&mut doc.form_fields, light_id));
+
+    let sel_id = doc
+        .form_fields
+        .iter()
+        .find(|f| f.name == "region")
+        .unwrap()
+        .id;
+    assert!(doc.form_fields[sel_id].cycle_select(true));
+
+    let submit_id = doc
+        .form_fields
+        .iter()
+        .find(|f| f.name == "go")
+        .unwrap()
+        .id;
+    let post_sub = build_submission(&doc.forms[1], &doc.form_fields, Some(submit_id)).unwrap();
+    assert_eq!(post_sub.method, FormMethod::Post);
+    assert_eq!(
+        post_sub.body.as_deref(),
+        Some("csrf=abc987&username=sorena&password=hunter2&remember=1&theme=light&region=eu&go=signin")
+    );
+}

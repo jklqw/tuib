@@ -1,4 +1,4 @@
-use browser_core::{Block as DocBlock, Document, InlineSpan};
+use browser_core::{Block as DocBlock, Document, FormControlKind, FormField, InlineSpan};
 use ratatui::style::{Color, Modifier, Style};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
@@ -89,6 +89,13 @@ pub struct AnchorRow {
     pub row: usize,
 }
 
+/// Maps an interactive HTML form control to its virtual row in the layout.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FormControlRow {
+    pub field_id: usize,
+    pub row: usize,
+}
+
 /// Width-specific layout computed lazily from a [`Document`] IR.
 #[derive(Debug, Clone)]
 pub struct DocumentLayout {
@@ -97,6 +104,7 @@ pub struct DocumentLayout {
     pub links: Vec<LinkSpan>,
     pub headings: Vec<HeadingRow>,
     pub anchors: Vec<AnchorRow>,
+    pub form_controls: Vec<FormControlRow>,
     pub max_scrollable_width: usize,
 }
 
@@ -108,7 +116,7 @@ impl DocumentLayout {
 
         for block in &document.blocks {
             block_rows.push(builder.lines.len());
-            builder.layout_block(block);
+            builder.layout_block(block, &document.form_fields);
         }
 
         // Remove trailing blank spacer row so scrolling to bottom ends flush with content.
@@ -165,6 +173,7 @@ impl DocumentLayout {
             links: builder.links,
             headings,
             anchors,
+            form_controls: builder.form_controls,
             max_scrollable_width,
         }
     }
@@ -187,6 +196,13 @@ impl DocumentLayout {
             .iter()
             .find(|a| a.id == fragment)
             .map(|a| a.row)
+    }
+
+    pub fn row_for_field(&self, field_id: usize) -> Option<usize> {
+        self.form_controls
+            .iter()
+            .find(|fc| fc.field_id == field_id)
+            .map(|fc| fc.row)
     }
 
     pub fn visible_links(&self, scroll_y: usize, viewport_height: u16) -> Vec<&LinkSpan> {
@@ -260,6 +276,7 @@ struct LayoutBuilder {
     width: usize,
     lines: Vec<VirtualLine>,
     links: Vec<LinkSpan>,
+    form_controls: Vec<FormControlRow>,
 }
 
 impl LayoutBuilder {
@@ -268,10 +285,11 @@ impl LayoutBuilder {
             width,
             lines: Vec::new(),
             links: Vec::new(),
+            form_controls: Vec::new(),
         }
     }
 
-    fn layout_block(&mut self, block: &DocBlock) {
+    fn layout_block(&mut self, block: &DocBlock, form_fields: &[FormField]) {
         match block {
             DocBlock::Heading { level, spans, .. } => {
                 let color = match level {
@@ -424,6 +442,11 @@ impl LayoutBuilder {
                 self.layout_table(headers, rows);
                 self.push_blank_line();
             }
+            DocBlock::FormControl { field_id } => {
+                if let Some(field) = form_fields.get(*field_id) {
+                    self.layout_form_control(field);
+                }
+            }
             DocBlock::Rule => {
                 let mut line = VirtualLine::empty();
                 line.push_span(VirtualSpan::new(
@@ -435,6 +458,109 @@ impl LayoutBuilder {
                 self.push_blank_line();
             }
         }
+    }
+
+    fn layout_form_control(&mut self, field: &FormField) {
+        let row_idx = self.lines.len();
+        let label_style = Style::default()
+            .fg(Color::Cyan)
+            .add_modifier(Modifier::BOLD);
+        let box_style = Style::default().fg(Color::White);
+        let placeholder_style = Style::default()
+            .fg(Color::DarkGray)
+            .add_modifier(Modifier::ITALIC);
+        let accent_style = Style::default()
+            .fg(Color::Yellow)
+            .add_modifier(Modifier::BOLD);
+
+        let mut line = VirtualLine::empty();
+        line.push_span(VirtualSpan::new("  ", Style::default(), None));
+
+        match &field.kind {
+            FormControlKind::Text { value, placeholder } => {
+                let lbl = format!("{}: ", field.display_label());
+                line.push_span(VirtualSpan::new(lbl, label_style, None));
+                let box_w = self.width.saturating_sub(line.width + 4).clamp(10, 36);
+                line.push_span(VirtualSpan::new("[ ", accent_style, None));
+                if value.is_empty() && !placeholder.is_empty() {
+                    let shown = truncate_to_width(placeholder, box_w);
+                    let pad = box_w.saturating_sub(UnicodeWidthStr::width(shown.as_str()));
+                    line.push_span(VirtualSpan::new(shown, placeholder_style, None));
+                    if pad > 0 {
+                        line.push_span(VirtualSpan::new(" ".repeat(pad), box_style, None));
+                    }
+                } else {
+                    let shown = tail_to_width(value, box_w);
+                    let pad = box_w.saturating_sub(UnicodeWidthStr::width(shown.as_str()));
+                    line.push_span(VirtualSpan::new(shown, box_style, None));
+                    if pad > 0 {
+                        line.push_span(VirtualSpan::new("_".repeat(pad), Style::default().fg(Color::DarkGray), None));
+                    }
+                }
+                line.push_span(VirtualSpan::new(" ]", accent_style, None));
+            }
+            FormControlKind::Password { value, placeholder } => {
+                let lbl = format!("{}: ", field.display_label());
+                line.push_span(VirtualSpan::new(lbl, label_style, None));
+                let box_w = self.width.saturating_sub(line.width + 4).clamp(10, 36);
+                line.push_span(VirtualSpan::new("[ ", accent_style, None));
+                if value.is_empty() && !placeholder.is_empty() {
+                    let shown = truncate_to_width(placeholder, box_w);
+                    let pad = box_w.saturating_sub(UnicodeWidthStr::width(shown.as_str()));
+                    line.push_span(VirtualSpan::new(shown, placeholder_style, None));
+                    if pad > 0 {
+                        line.push_span(VirtualSpan::new(" ".repeat(pad), box_style, None));
+                    }
+                } else {
+                    // Always mask password characters with bullets; never expose plaintext.
+                    let mask_len = value.chars().count().min(box_w);
+                    let masked = "•".repeat(mask_len);
+                    let pad = box_w.saturating_sub(mask_len);
+                    line.push_span(VirtualSpan::new(masked, box_style, None));
+                    if pad > 0 {
+                        line.push_span(VirtualSpan::new("_".repeat(pad), Style::default().fg(Color::DarkGray), None));
+                    }
+                }
+                line.push_span(VirtualSpan::new(" ]", accent_style, None));
+            }
+            FormControlKind::Checkbox { checked, .. } => {
+                let glyph = if *checked { "[x] " } else { "[ ] " };
+                line.push_span(VirtualSpan::new(glyph, accent_style, None));
+                line.push_span(VirtualSpan::new(field.display_label(), box_style, None));
+            }
+            FormControlKind::Radio { checked, .. } => {
+                let glyph = if *checked { "(•) " } else { "( ) " };
+                line.push_span(VirtualSpan::new(glyph, accent_style, None));
+                line.push_span(VirtualSpan::new(field.display_label(), box_style, None));
+            }
+            FormControlKind::Select { options, selected } => {
+                let lbl = format!("{}: ", field.display_label());
+                line.push_span(VirtualSpan::new(lbl, label_style, None));
+                let current = options
+                    .get(*selected)
+                    .map(|o| o.label.as_str())
+                    .unwrap_or("(none)");
+                line.push_span(VirtualSpan::new(format!("< {current} >"), accent_style, None));
+            }
+            FormControlKind::Submit { label, .. } => {
+                line.push_span(VirtualSpan::new(
+                    format!("[ {label} ]"),
+                    Style::default()
+                        .fg(Color::Black)
+                        .bg(Color::Green)
+                        .add_modifier(Modifier::BOLD),
+                    None,
+                ));
+            }
+            FormControlKind::Hidden { .. } => return,
+        }
+
+        self.form_controls.push(FormControlRow {
+            field_id: field.id,
+            row: row_idx,
+        });
+        self.lines.push(line);
+        self.push_blank_line();
     }
 
     fn layout_table(&mut self, headers: &[Vec<InlineSpan>], rows: &[Vec<Vec<InlineSpan>>]) {
@@ -909,6 +1035,23 @@ fn truncate_to_width(text: &str, max_width: usize) -> String {
     out
 }
 
+fn tail_to_width(text: &str, max_width: usize) -> String {
+    if max_width == 0 || UnicodeWidthStr::width(text) <= max_width {
+        return text.to_string();
+    }
+    let mut rev_chars = Vec::new();
+    let mut w = 0usize;
+    for ch in text.chars().rev() {
+        let cw = UnicodeWidthChar::width(ch).unwrap_or(0);
+        if w + cw > max_width {
+            break;
+        }
+        rev_chars.push(ch);
+        w += cw;
+    }
+    rev_chars.into_iter().rev().collect()
+}
+
 #[cfg(test)]
 mod tests {
     use browser_core::{Anchor, Block, Document, Heading, InlineSpan, Link, SpanStyle};
@@ -928,6 +1071,8 @@ mod tests {
             links: Vec::new(),
             headings: Vec::new(),
             anchors: Vec::new(),
+            forms: Vec::new(),
+            form_fields: Vec::new(),
             source_html: None,
         };
 
@@ -965,6 +1110,8 @@ mod tests {
             }],
             headings: Vec::new(),
             anchors: Vec::new(),
+            forms: Vec::new(),
+            form_fields: Vec::new(),
             source_html: None,
         };
 
@@ -1020,6 +1167,8 @@ mod tests {
                     block_index: 2,
                 },
             ],
+            forms: Vec::new(),
+            form_fields: Vec::new(),
             source_html: None,
         };
 
@@ -1052,6 +1201,8 @@ mod tests {
             links: Vec::new(),
             headings: Vec::new(),
             anchors: Vec::new(),
+            forms: Vec::new(),
+            form_fields: Vec::new(),
             source_html: None,
         };
 
@@ -1082,6 +1233,8 @@ mod tests {
             links: Vec::new(),
             headings: Vec::new(),
             anchors: Vec::new(),
+            forms: Vec::new(),
+            form_fields: Vec::new(),
             source_html: None,
         };
 
@@ -1104,5 +1257,41 @@ mod tests {
 
         let _ = cache.get_or_update(2, 60, &doc);
         assert_eq!(cache.recomputations(), 3);
+    }
+
+    #[test]
+    fn masks_password_form_fields_and_tracks_control_rows() {
+        use browser_core::{Form, FormControlKind, FormField, FormMethod};
+
+        let doc = Document {
+            url: None,
+            title: "Login".to_string(),
+            blocks: vec![Block::FormControl { field_id: 0 }],
+            links: Vec::new(),
+            headings: Vec::new(),
+            anchors: Vec::new(),
+            forms: vec![Form {
+                id: 0,
+                action: Url::parse("https://example.com/login").unwrap(),
+                method: FormMethod::Post,
+            }],
+            form_fields: vec![FormField {
+                id: 0,
+                form_id: 0,
+                name: "pw".to_string(),
+                label: "Password".to_string(),
+                kind: FormControlKind::Password {
+                    value: "supersecret".to_string(),
+                    placeholder: String::new(),
+                },
+            }],
+            source_html: None,
+        };
+
+        let layout = DocumentLayout::compute(&doc, 60);
+        let rendered = layout.dump_text();
+        assert!(!rendered.contains("supersecret"), "password leaked in layout!");
+        assert!(rendered.contains("•••••••••••"));
+        assert_eq!(layout.row_for_field(0), Some(0));
     }
 }

@@ -12,6 +12,7 @@ pub struct PendingRestore {
     pub scroll_y: usize,
     pub scroll_x: usize,
     pub focused_link: Option<usize>,
+    pub focused_field: Option<usize>,
     pub fragment: Option<String>,
 }
 
@@ -75,6 +76,7 @@ impl Tab {
             scroll_y: 0,
             scroll_x: 0,
             focused_link: None,
+            focused_field: None,
             outline_selected: 0,
             search_query: String::new(),
             search_matches: Vec::new(),
@@ -93,6 +95,18 @@ impl Tab {
             return reader_doc;
         }
         &self.full_document
+    }
+
+    pub fn active_document_mut(&mut self) -> &mut Document {
+        if self.reader_mode && self.reader_document.is_some() {
+            return self.reader_document.as_mut().expect("checked");
+        }
+        &mut self.full_document
+    }
+
+    pub fn invalidate_layout(&mut self, viewport_width: u16) {
+        self.doc_version = self.doc_version.wrapping_add(1);
+        let _ = self.ensure_layout(viewport_width);
     }
 
     pub fn title(&self) -> &str {
@@ -129,6 +143,7 @@ impl Tab {
         self.scroll_y = 0;
         self.scroll_x = 0;
         self.focused_link = None;
+        self.focused_field = None;
         self.outline_selected = 0;
         let _ = self.ensure_layout(viewport_width);
         self.recompute_search(false);
@@ -158,6 +173,7 @@ impl Tab {
         self.reader_mode = true;
         self.doc_version = self.doc_version.wrapping_add(1);
         self.focused_link = None;
+        self.focused_field = None;
         self.outline_selected = 0;
         let max_y = self.ensure_layout(viewport_width).max_scroll_y(viewport_height);
         self.scroll_y = self.scroll_y.min(max_y);

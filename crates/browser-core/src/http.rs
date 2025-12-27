@@ -4,7 +4,7 @@ use encoding_rs::Encoding;
 use reqwest::redirect::Policy;
 use url::Url;
 
-use crate::{document::Document, error::CoreError, html::parse_html};
+use crate::{document::Document, error::CoreError, forms::{FormMethod, FormSubmission}, html::parse_html};
 
 pub const DEFAULT_USER_AGENT: &str = "tui-browser/0.1 (minimal terminal browser)";
 pub const DEFAULT_MAX_RESPONSE_BYTES: usize = 5 * 1024 * 1024; // 5 MiB
@@ -260,8 +260,41 @@ impl HttpClient {
         response.into_document()
     }
 
+    /// Submits a serialized HTML form (`GET` query or `POST` `application/x-www-form-urlencoded`)
+    /// and parses the response into a [`Document`] IR.
+    pub async fn submit_form(&self, submission: &FormSubmission) -> Result<Document, CoreError> {
+        match submission.method {
+            FormMethod::Get => self.load_document(&submission.url).await,
+            FormMethod::Post => {
+                if !matches!(submission.url.scheme(), "http" | "https") {
+                    return Err(CoreError::UnsupportedScheme(
+                        submission.url.scheme().to_string(),
+                    ));
+                }
+                let body = submission.body.clone().unwrap_or_default();
+                let response = self
+                    .client
+                    .post(submission.url.as_str())
+                    .header(
+                        reqwest::header::ACCEPT,
+                        "text/html,application/xhtml+xml,text/plain;q=0.9,application/json;q=0.8,*/*;q=0.1",
+                    )
+                    .header(
+                        reqwest::header::CONTENT_TYPE,
+                        "application/x-www-form-urlencoded",
+                    )
+                    .body(body)
+                    .send()
+                    .await
+                    .map_err(|e| CoreError::Http(e.to_string()))?;
+                let fetched = self.consume_http_response(response).await?;
+                fetched.into_document()
+            }
+        }
+    }
+
     async fn fetch_http(&self, url: &Url) -> Result<FetchResponse, CoreError> {
-        let mut response = self
+        let response = self
             .client
             .get(url.as_str())
             .header(
@@ -271,7 +304,13 @@ impl HttpClient {
             .send()
             .await
             .map_err(|e| CoreError::Http(e.to_string()))?;
+        self.consume_http_response(response).await
+    }
 
+    async fn consume_http_response(
+        &self,
+        mut response: reqwest::Response,
+    ) -> Result<FetchResponse, CoreError> {
         let status = response.status().as_u16();
         let final_url = response.url().clone();
 

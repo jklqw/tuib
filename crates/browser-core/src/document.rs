@@ -1,7 +1,12 @@
 use std::path::Path;
 use url::Url;
 
-use crate::{error::CoreError, reader::extract_reader_document, sanitize::sanitize_terminal_text};
+use crate::{
+    error::CoreError,
+    forms::{Form, FormControlKind, FormField, FormMethod},
+    reader::extract_reader_document,
+    sanitize::sanitize_terminal_text,
+};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SpanStyle {
@@ -89,6 +94,9 @@ pub enum Block {
         headers: Vec<Vec<InlineSpan>>,
         rows: Vec<Vec<Vec<InlineSpan>>>,
     },
+    FormControl {
+        field_id: usize,
+    },
     Rule,
 }
 
@@ -121,8 +129,9 @@ pub struct Document {
     pub links: Vec<Link>,
     pub headings: Vec<Heading>,
     pub anchors: Vec<Anchor>,
-    /// Original HTML source retained for instant, reversible Reader Mode toggling
-    /// without re-fetching over the network.
+    pub forms: Vec<Form>,
+    pub form_fields: Vec<FormField>,
+    /// Original HTML source retained for instant, reversible Reader Mode toggling.
     pub source_html: Option<String>,
 }
 
@@ -158,6 +167,34 @@ impl Document {
             },
         ];
 
+        let forms = vec![Form {
+            id: 0,
+            action: Url::parse("https://lite.duckduckgo.com/lite/").expect("static url"),
+            method: FormMethod::Get,
+        }];
+        let form_fields = vec![
+            FormField {
+                id: 0,
+                form_id: 0,
+                name: "q".to_string(),
+                label: "Quick Search (DuckDuckGo Lite)".to_string(),
+                kind: FormControlKind::Text {
+                    value: String::new(),
+                    placeholder: "Press 'i' to focus and type query, Enter to search".to_string(),
+                },
+            },
+            FormField {
+                id: 1,
+                form_id: 0,
+                name: String::new(),
+                label: "Search".to_string(),
+                kind: FormControlKind::Submit {
+                    label: "Search Web".to_string(),
+                    value: String::new(),
+                },
+            },
+        ];
+
         Self {
             url: Some(start_url),
             title: "Start Page".to_string(),
@@ -168,23 +205,19 @@ impl Document {
                     fragment: Some("top".to_string()),
                 },
                 Block::Paragraph(vec![
-                    InlineSpan::plain("Phase 4 is active: "),
-                    InlineSpan::bold("multi-tab workspace"),
-                    InlineSpan::plain(", Basalt-inspired "),
-                    InlineSpan::bold("Heading Outline Pane (b)"),
-                    InlineSpan::plain(", live "),
-                    InlineSpan::bold("in-page search (/)"),
-                    InlineSpan::plain(", and reversible "),
-                    InlineSpan::bold("Reader Mode (R)"),
-                    InlineSpan::plain("."),
+                    InlineSpan::plain("Phase 5A is active: "),
+                    InlineSpan::bold("interactive HTML forms (GET/POST)"),
+                    InlineSpan::plain(" with text, masked password, checkbox, radio, select, hidden inputs, and inline editing."),
                 ]),
+                Block::FormControl { field_id: 0 },
+                Block::FormControl { field_id: 1 },
                 Block::Paragraph(vec![
-                    InlineSpan::bold("Try links now "),
+                    InlineSpan::bold("Quick links "),
                     InlineSpan::plain("(press "),
                     InlineSpan::code("f"),
-                    InlineSpan::plain(" to follow or "),
+                    InlineSpan::plain(" or "),
                     InlineSpan::code("F"),
-                    InlineSpan::plain(" to open in a new tab): "),
+                    InlineSpan::plain("): "),
                     InlineSpan::link("Example Domain", 0),
                     InlineSpan::plain(" · "),
                     InlineSpan::link("DuckDuckGo Lite", 1),
@@ -192,13 +225,10 @@ impl Document {
                     InlineSpan::link("Rust on Wikipedia", 2),
                 ]),
                 Block::Paragraph(vec![
-                    InlineSpan::bold("In-page anchors & outline: "),
+                    InlineSpan::bold("In-page anchors: "),
                     InlineSpan::link("Jump to Controls (#controls)", 3),
                     InlineSpan::plain(" · "),
                     InlineSpan::link("Jump to Architecture (#architecture)", 4),
-                    InlineSpan::plain(" — or press "),
-                    InlineSpan::code("b"),
-                    InlineSpan::plain(" to open the Outline Pane."),
                 ]),
                 Block::Rule,
                 Block::Heading {
@@ -213,6 +243,11 @@ impl Document {
                         vec![InlineSpan::plain("Notes")],
                     ],
                     rows: vec![
+                        vec![
+                            vec![InlineSpan::code("i / Ctrl+n / Ctrl+p")],
+                            vec![InlineSpan::plain("Focus / cycle form controls")],
+                            vec![InlineSpan::plain("Enter edits/toggles/submits; Esc exits edit")],
+                        ],
                         vec![
                             vec![InlineSpan::code("t / x / u")],
                             vec![InlineSpan::plain("New / Close / Reopen tab")],
@@ -234,24 +269,9 @@ impl Document {
                             vec![InlineSpan::plain("Reversible clutter-free view per tab")],
                         ],
                         vec![
-                            vec![InlineSpan::code("o / Ctrl+l")],
-                            vec![InlineSpan::plain("Focus Address Bar")],
-                            vec![InlineSpan::plain("URL, domain, local file, or search query")],
-                        ],
-                        vec![
-                            vec![InlineSpan::code("Tab / f / F")],
-                            vec![InlineSpan::plain("Cycle / Hint / New-tab Hint")],
-                            vec![InlineSpan::plain("gf opens focused link in a new tab")],
-                        ],
-                        vec![
-                            vec![InlineSpan::code("H / L (Alt+Left/Right)")],
-                            vec![InlineSpan::plain("History Back / Forward")],
-                            vec![InlineSpan::plain("Restores exact scroll offset & link focus")],
-                        ],
-                        vec![
-                            vec![InlineSpan::code("r / y / Y / O / q")],
-                            vec![InlineSpan::plain("Reload / Copy / External / Quit")],
-                            vec![InlineSpan::plain("Ctrl+c always exits cleanly")],
+                            vec![InlineSpan::code("o / Ctrl+l / Tab / f / F")],
+                            vec![InlineSpan::plain("Address bar & links")],
+                            vec![InlineSpan::plain("H / L history back/forward; r reload")],
                         ],
                     ],
                 },
@@ -260,18 +280,13 @@ impl Document {
                     spans: vec![InlineSpan::plain("Pipeline Architecture")],
                     fragment: Some("architecture".to_string()),
                 },
-                Block::Heading {
-                    level: 3,
-                    spans: vec![InlineSpan::plain("Three-Crate Separation")],
-                    fragment: Some("three-crates".to_string()),
-                },
                 Block::CodeBlock {
                     lang: Some("text".to_string()),
-                    content: "HTTP/File -> scraper DOM (+ Reader Mode) -> browser-core::Document IR -> LayoutCache(version, width) -> TabBar + OutlinePane + DocumentView -> ratatui Buffer\nTry pressing 'l' and 'h' to horizontally pan this intentionally wide architecture diagram line across narrow terminal windows.".to_string(),
+                    content: "HTTP/File -> scraper DOM (+ Forms & Reader Mode) -> browser-core::Document IR -> LayoutCache(version, width) -> DocumentView -> ratatui Buffer".to_string(),
                 },
                 Block::Quote(vec![
-                    InlineSpan::plain("Next milestone (Phase 5): "),
-                    InlineSpan::italic("HTML form controls (GET/POST), session cookies, bounded LRU HTTP cache, and persistent bookmarks/history."),
+                    InlineSpan::plain("Next part (Phase 5B): "),
+                    InlineSpan::italic("session cookies and bounded LRU HTTP caching with Cache-Control / ETag revalidation."),
                 ]),
             ],
             links,
@@ -285,20 +300,14 @@ impl Document {
                 Heading {
                     level: 2,
                     text: "Controls".to_string(),
-                    block_index: 5,
+                    block_index: 7,
                     fragment: Some("controls".to_string()),
                 },
                 Heading {
                     level: 2,
                     text: "Pipeline Architecture".to_string(),
-                    block_index: 7,
+                    block_index: 9,
                     fragment: Some("architecture".to_string()),
-                },
-                Heading {
-                    level: 3,
-                    text: "Three-Crate Separation".to_string(),
-                    block_index: 8,
-                    fragment: Some("three-crates".to_string()),
                 },
             ],
             anchors: vec![
@@ -308,26 +317,30 @@ impl Document {
                 },
                 Anchor {
                     id: "controls".to_string(),
-                    block_index: 5,
-                },
-                Anchor {
-                    id: "architecture".to_string(),
                     block_index: 7,
                 },
                 Anchor {
-                    id: "three-crates".to_string(),
-                    block_index: 8,
+                    id: "architecture".to_string(),
+                    block_index: 9,
                 },
             ],
+            forms,
+            form_fields,
             source_html: None,
         }
     }
 
-    /// Produces a clutter-free Reader Mode view when this document originated from HTML.
-    /// Returns `None` for plain text, JSON, or built-in pages where Reader Mode is not applicable.
     pub fn to_reader_mode(&self) -> Option<Document> {
         let html = self.source_html.as_deref()?;
         Some(extract_reader_document(html, self.url.as_ref()))
+    }
+
+    pub fn visible_form_field_ids(&self) -> Vec<usize> {
+        self.form_fields
+            .iter()
+            .filter(|f| f.kind.is_visible())
+            .map(|f| f.id)
+            .collect()
     }
 
     pub fn from_plain_text(url: Option<Url>, content: &str) -> Self {
@@ -343,6 +356,8 @@ impl Document {
             links: Vec::new(),
             headings: Vec::new(),
             anchors: Vec::new(),
+            forms: Vec::new(),
+            form_fields: Vec::new(),
             source_html: None,
         }
     }
@@ -360,6 +375,8 @@ impl Document {
             links: Vec::new(),
             headings: Vec::new(),
             anchors: Vec::new(),
+            forms: Vec::new(),
+            form_fields: Vec::new(),
             source_html: None,
         }
     }
@@ -393,11 +410,12 @@ impl Document {
                 fragment: None,
             }],
             anchors: Vec::new(),
+            forms: Vec::new(),
+            form_fields: Vec::new(),
             source_html: None,
         }
     }
 
-    /// Produces a human-readable textual summary of the IR (used by `--dump`).
     pub fn debug_summary(&self) -> String {
         let mut out = String::new();
         out.push_str(&format!("Title: {}\n", self.title));
@@ -406,11 +424,13 @@ impl Document {
             self.url.as_ref().map(Url::as_str).unwrap_or("(none)")
         ));
         out.push_str(&format!(
-            "Stats: {} blocks | {} headings | {} links | {} anchors\n",
+            "Stats: {} blocks | {} headings | {} links | {} anchors | {} forms ({} fields)\n",
             self.blocks.len(),
             self.headings.len(),
             self.links.len(),
-            self.anchors.len()
+            self.anchors.len(),
+            self.forms.len(),
+            self.form_fields.len()
         ));
 
         if !self.headings.is_empty() {
@@ -477,9 +497,29 @@ impl Document {
                         rows.len()
                     ));
                 }
+                Block::FormControl { field_id } => {
+                    if let Some(f) = self.form_fields.get(*field_id) {
+                        out.push_str(&format!(
+                            "  [{idx}] FORM_CONTROL #{field_id} (form {}, name='{}', label='{}')\n",
+                            f.form_id, f.name, f.label
+                        ));
+                    }
+                }
                 Block::Rule => {
                     out.push_str(&format!("  [{idx}] RULE\n"));
                 }
+            }
+        }
+
+        if !self.forms.is_empty() {
+            out.push_str("\n== Forms ==\n");
+            for form in &self.forms {
+                out.push_str(&format!(
+                    "  [{}] {} {}\n",
+                    form.id,
+                    form.method.as_str(),
+                    form.action
+                ));
             }
         }
 
@@ -528,7 +568,6 @@ pub(crate) fn fallback_title(url: Option<&Url>, default_label: &str) -> String {
     }
 }
 
-/// Normalizes a CLI target into a valid `Url` without search-engine fallback.
 pub fn normalize_target(raw: &str) -> Result<Url, CoreError> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {

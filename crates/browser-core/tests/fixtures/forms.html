@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Search &amp; Login Demo</title>
+</head>
+<body>
+  <h1>Search</h1>
+  <form action="/lite/" method="get">
+    <label for="search-q">Query</label>
+    <input id="search-q" type="search" name="q" placeholder="Search the web">
+    <input type="submit" value="Search">
+  </form>
+
+  <h2>Account Sign In</h2>
+  <form action="/session/login" method="POST">
+    <input type="hidden" name="csrf" value="abc987">
+    <label for="user">Username</label>
+    <input id="user" type="text" name="username" value="sorena">
+    <label for="pass">Password</label>
+    <input id="pass" type="password" name="password">
+    <label><input type="checkbox" name="remember" value="1"> Keep me signed in</label>
+    <label><input type="radio" name="theme" value="dark" checked> Dark</label>
+    <label><input type="radio" name="theme" value="light"> Light</label>
+    <label for="region">Region</label>
+    <select id="region" name="region">
+      <option value="eu">Europe</option>
+      <option value="us" selected>United States</option>
+    </select>
+    <button type="submit" name="go" value="signin">Sign In</button>
+  </form>
+</body>
+</html>

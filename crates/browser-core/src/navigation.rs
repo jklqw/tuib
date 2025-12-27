@@ -80,7 +80,7 @@ fn looks_like_bare_domain(input: &str) -> bool {
     tld.len() >= 2 && tld.chars().all(|c| c.is_ascii_alphanumeric())
 }
 
-fn percent_encode_query(input: &str) -> String {
+pub(crate) fn percent_encode_query(input: &str) -> String {
     let mut out = String::with_capacity(input.len() * 2);
     for byte in input.as_bytes() {
         match *byte {

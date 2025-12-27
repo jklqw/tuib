@@ -23,6 +23,8 @@ pub struct DocumentView<'a> {
     scroll_y: usize,
     scroll_x: usize,
     focused_link: Option<usize>,
+    focused_field: Option<usize>,
+    editing_field: bool,
     hints: &'a [LinkHint],
     hint_typed: &'a str,
     search_matches: &'a [SearchMatch],
@@ -39,6 +41,8 @@ impl<'a> DocumentView<'a> {
             scroll_y: 0,
             scroll_x: 0,
             focused_link: None,
+            focused_field: None,
+            editing_field: false,
             hints: &[],
             hint_typed: "",
             search_matches: &[],
@@ -64,6 +68,12 @@ impl<'a> DocumentView<'a> {
 
     pub fn focused_link(mut self, link_id: Option<usize>) -> Self {
         self.focused_link = link_id;
+        self
+    }
+
+    pub fn focused_field(mut self, field_id: Option<usize>, editing: bool) -> Self {
+        self.focused_field = field_id;
+        self.editing_field = editing;
         self
     }
 
@@ -111,7 +121,12 @@ impl Widget for DocumentView<'_> {
         let start = self.scroll_y.min(total_lines);
         let end = start.saturating_add(visible_rows).min(total_lines);
 
+        let focused_field_row = self
+            .focused_field
+            .and_then(|fid| self.layout.row_for_field(fid));
+
         for (offset, vline) in self.layout.lines[start..end].iter().enumerate() {
+            let abs_row = start + offset;
             let y = inner.y + offset as u16;
             let skip_x = if vline.scrollable_x { self.scroll_x } else { 0 };
             let spans = slice_spans_horizontally(
@@ -122,6 +137,29 @@ impl Widget for DocumentView<'_> {
             );
             let row_area = Rect::new(inner.x, y, inner.width, 1);
             Line::from(spans).render(row_area, buf);
+
+            if focused_field_row == Some(abs_row) {
+                let marker = if self.editing_field { "✎" } else { "▸" };
+                let marker_color = if self.editing_field {
+                    Color::Green
+                } else {
+                    Color::Cyan
+                };
+                if let Some(cell) = buf.cell_mut((inner.x, y)) {
+                    cell.set_symbol(marker).set_style(
+                        Style::default()
+                            .fg(marker_color)
+                            .add_modifier(Modifier::BOLD),
+                    );
+                }
+                if self.editing_field {
+                    for x in (inner.x + 1)..(inner.x + inner.width) {
+                        if let Some(cell) = buf.cell_mut((x, y)) {
+                            cell.set_style(cell.style().add_modifier(Modifier::BOLD));
+                        }
+                    }
+                }
+            }
         }
 
         if !self.search_matches.is_empty() {
@@ -433,6 +471,8 @@ mod tests {
             }],
             headings: Vec::new(),
             anchors: Vec::new(),
+            forms: Vec::new(),
+            form_fields: Vec::new(),
             source_html: None,
         };
         let layout = DocumentLayout::compute(&doc, 30);

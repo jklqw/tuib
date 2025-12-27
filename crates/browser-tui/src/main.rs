@@ -229,6 +229,36 @@ fn spawn_command(
             });
             inflight.insert(tab_id, handle);
         }
+        Command::SubmitForm {
+            tab_id,
+            request_id,
+            submission,
+        } => {
+            if let Some(prev) = inflight.remove(&tab_id) {
+                prev.abort();
+            }
+            let client = client.clone();
+            let target = submission.url.to_string();
+            info!(tab_id, request_id, url = %submission.url, method = submission.method.as_str(), "submitting form");
+
+            let handle = tokio::spawn(async move {
+                let app_event = match client.submit_form(&submission).await {
+                    Ok(doc) => AppEvent::PageLoaded {
+                        tab_id,
+                        request_id,
+                        document: Box::new(doc),
+                    },
+                    Err(err) => AppEvent::LoadFailed {
+                        tab_id,
+                        request_id,
+                        target,
+                        error: err.to_string(),
+                    },
+                };
+                let _ = tx.send(Event::App(app_event));
+            });
+            inflight.insert(tab_id, handle);
+        }
         Command::AbortTabFetch { tab_id } => {
             if let Some(handle) = inflight.remove(&tab_id) {
                 handle.abort();

@@ -1,5 +1,6 @@
 use browser_core::{
-    DEFAULT_SEARCH_ENGINE_TEMPLATE, Document, is_same_document_url, resolve_address_input,
+    DEFAULT_SEARCH_ENGINE_TEMPLATE, Document, FormControlKind, FormSubmission, build_submission,
+    is_same_document_url, resolve_address_input, select_radio, toggle_checkbox,
 };
 use browser_widgets::{
     AddressBar, DocumentView, HintMatch, LinkHint, OutlinePane, StatusBar, TabBar,
@@ -32,6 +33,7 @@ pub enum Mode {
     AddressInput,
     LinkHints { open_in_new_tab: bool },
     SearchInput,
+    FormInput { field_id: usize },
 }
 
 impl Mode {
@@ -45,6 +47,7 @@ impl Mode {
             Mode::LinkHints { open_in_new_tab: false } => "HINTS",
             Mode::LinkHints { open_in_new_tab: true } => "HINTS+TAB",
             Mode::SearchInput => "SEARCH",
+            Mode::FormInput { .. } => "FORM EDIT",
         }
     }
 
@@ -57,6 +60,7 @@ impl Mode {
             Mode::AddressInput => Color::Green,
             Mode::LinkHints { .. } => Color::Yellow,
             Mode::SearchInput => Color::Magenta,
+            Mode::FormInput { .. } => Color::Green,
         }
     }
 }
@@ -164,6 +168,11 @@ pub enum Command {
         request_id: u64,
         url: Url,
     },
+    SubmitForm {
+        tab_id: u64,
+        request_id: u64,
+        submission: FormSubmission,
+    },
     AbortTabFetch {
         tab_id: u64,
     },
@@ -230,6 +239,16 @@ pub enum Message {
     SearchCancel,
     SearchNext,
     SearchPrev,
+    // Forms (Phase 5A)
+    FocusNextField,
+    FocusPrevField,
+    ActivateFocusedField,
+    FormCycleSelect { forward: bool },
+    FormEditChar(char),
+    FormEditBackspace,
+    FormEditClear,
+    FormEditSubmit,
+    FormEditExit,
     // Reader Mode
     ToggleReaderMode,
     // History & External
@@ -515,6 +534,97 @@ impl AppState {
         }
     }
 
+    fn cycle_form_field(&mut self, forward: bool) {
+        let vw = self.viewport_width;
+        let vh = self.viewport_height;
+        let tab = self.tabs.active_mut();
+        let visible_ids = tab.active_document().visible_form_field_ids();
+        if visible_ids.is_empty() {
+            tab.focused_field = None;
+            self.status_message = "No interactive form controls on this page".to_string();
+            return;
+        }
+
+        let next_id = match tab.focused_field {
+            Some(cur) => {
+                let pos = visible_ids.iter().position(|&id| id == cur);
+                match pos {
+                    Some(idx) if forward => visible_ids[(idx + 1) % visible_ids.len()],
+                    Some(idx) => visible_ids[(idx + visible_ids.len() - 1) % visible_ids.len()],
+                    None => visible_ids[0],
+                }
+            }
+            None => {
+                if forward {
+                    visible_ids[0]
+                } else {
+                    *visible_ids.last().expect("non-empty")
+                }
+            }
+        };
+
+        tab.focused_link = None;
+        tab.focused_field = Some(next_id);
+        ensure_tab_field_visible(tab, next_id, vw, vh);
+
+        if let Some(field) = tab.active_document().form_fields.get(next_id) {
+            let hint = match &field.kind {
+                FormControlKind::Text { .. } | FormControlKind::Password { .. } => {
+                    "Enter to type, Ctrl+n/p next/prev"
+                }
+                FormControlKind::Checkbox { .. } | FormControlKind::Radio { .. } => {
+                    "Enter/Space to toggle"
+                }
+                FormControlKind::Select { .. } => "Enter/Left/Right to cycle option",
+                FormControlKind::Submit { .. } => "Enter to submit form",
+                FormControlKind::Hidden { .. } => "",
+            };
+            self.status_message = format!("Form field '{}': {hint}", field.display_label());
+        }
+    }
+
+    fn submit_form_for_field(&mut self, field_id: usize) -> Option<Command> {
+        let tab_id = self.tabs.active().id;
+        let (form, fields, submitter_id) = {
+            let doc = self.tabs.active().active_document();
+            let field = doc.form_fields.get(field_id)?;
+            let form = doc.forms.get(field.form_id)?.clone();
+            let submitter = matches!(field.kind, FormControlKind::Submit { .. }).then_some(field_id);
+            (form, doc.form_fields.clone(), submitter)
+        };
+
+        let submission = match build_submission(&form, &fields, submitter_id) {
+            Ok(sub) => sub,
+            Err(err) => {
+                self.status_message = format!("Form error: {err}");
+                return None;
+            }
+        };
+
+        if matches!(submission.method, browser_core::FormMethod::Get) {
+            return self.navigate_tab_to_url(tab_id, submission.url, true, None);
+        }
+
+        // POST submission
+        self.mode = Mode::Normal;
+        let tab = self.tabs.find_by_id_mut(tab_id)?;
+        tab.save_current_history_view();
+        tab.history
+            .push(submission.url.clone(), submission.url.as_str());
+        tab.active_request_id = tab.active_request_id.wrapping_add(1);
+        let request_id = tab.active_request_id;
+        tab.address = submission.url.to_string();
+        tab.current_url = Some(submission.url.clone());
+        tab.loading = true;
+        self.status_message = format!("Submitting POST to {}...", submission.url);
+
+        Some(Command::SubmitForm {
+            tab_id,
+            request_id,
+            submission,
+        })
+    }
+
     fn step_search_match(&mut self, forward: bool) {
         let vh = self.viewport_height;
         let vw = self.viewport_width;
@@ -587,6 +697,25 @@ fn ensure_tab_link_visible(
     }
 }
 
+fn ensure_tab_field_visible(
+    tab: &mut crate::tabs::Tab,
+    field_id: usize,
+    vw: u16,
+    vh: u16,
+) {
+    let layout = tab.ensure_layout(vw);
+    let Some(row) = layout.row_for_field(field_id) else {
+        return;
+    };
+    let vh_usize = vh as usize;
+    let max_y = layout.max_scroll_y(vh);
+    if row < tab.scroll_y {
+        tab.scroll_y = row.min(max_y);
+    } else if row >= tab.scroll_y.saturating_add(vh_usize) {
+        tab.scroll_y = row.saturating_add(1).saturating_sub(vh_usize).min(max_y);
+    }
+}
+
 pub fn compute_viewport_inner(
     terminal_width: u16,
     terminal_height: u16,
@@ -612,6 +741,7 @@ pub fn map_key(state: &AppState, key: KeyEvent) -> Message {
         Mode::AddressInput => map_address_key(key),
         Mode::LinkHints { .. } => map_hint_key(key),
         Mode::SearchInput => map_search_key(key),
+        Mode::FormInput { .. } => map_form_input_key(key),
         Mode::Normal => match state.focus {
             FocusTarget::Outline => map_outline_key(state, key),
             FocusTarget::Document => map_document_key(state, key),
@@ -668,12 +798,30 @@ fn map_search_key(key: KeyEvent) -> Message {
     }
 }
 
+fn map_form_input_key(key: KeyEvent) -> Message {
+    if key.modifiers.contains(KeyModifiers::CONTROL) {
+        return match key.code {
+            KeyCode::Char('u') => Message::FormEditClear,
+            _ => Message::Noop,
+        };
+    }
+    match key.code {
+        KeyCode::Esc => Message::FormEditExit,
+        KeyCode::Enter => Message::FormEditSubmit,
+        KeyCode::Backspace => Message::FormEditBackspace,
+        KeyCode::Char(c) => Message::FormEditChar(c),
+        _ => Message::Noop,
+    }
+}
+
 fn map_outline_key(state: &AppState, key: KeyEvent) -> Message {
     if key.modifiers.contains(KeyModifiers::CONTROL) {
         return match key.code {
             KeyCode::Char('o') => Message::TogglePaneFocus,
             KeyCode::Char('l') => Message::OpenAddressBar,
             KeyCode::Char('w') => Message::CloseTab,
+            KeyCode::Char('n') => Message::FocusNextField,
+            KeyCode::Char('p') => Message::FocusPrevField,
             _ => Message::Noop,
         };
     }
@@ -748,13 +896,32 @@ fn map_document_key(state: &AppState, key: KeyEvent) -> Message {
         KeyCode::Char('g') => Message::PrefixKey('g'),
         KeyCode::Home => Message::ScrollTop,
         KeyCode::Char('G') | KeyCode::End => Message::ScrollBottom,
-        KeyCode::Char('h') | KeyCode::Left => Message::ScrollLeft(HORIZONTAL_STEP),
-        KeyCode::Char('l') | KeyCode::Right => Message::ScrollRight(HORIZONTAL_STEP),
+        KeyCode::Char('h') | KeyCode::Left => {
+            if is_focused_select(state) {
+                Message::FormCycleSelect { forward: false }
+            } else {
+                Message::ScrollLeft(HORIZONTAL_STEP)
+            }
+        }
+        KeyCode::Char('l') | KeyCode::Right => {
+            if is_focused_select(state) {
+                Message::FormCycleSelect { forward: true }
+            } else {
+                Message::ScrollRight(HORIZONTAL_STEP)
+            }
+        }
         KeyCode::Char('0') => Message::ScrollHorizontalReset,
+        KeyCode::Char('i') => Message::FocusNextField,
         KeyCode::Tab if key.modifiers.contains(KeyModifiers::SHIFT) => Message::FocusPrevLink,
         KeyCode::Tab => Message::FocusNextLink,
         KeyCode::BackTab => Message::FocusPrevLink,
-        KeyCode::Enter => Message::FollowFocusedLink,
+        KeyCode::Enter => {
+            if state.tabs.active().focused_field.is_some() {
+                Message::ActivateFocusedField
+            } else {
+                Message::FollowFocusedLink
+            }
+        }
         KeyCode::Esc => Message::ClearFocusOrSearch,
         KeyCode::Char('f') => Message::EnterLinkHints {
             open_in_new_tab: false,
@@ -781,6 +948,17 @@ fn map_document_key(state: &AppState, key: KeyEvent) -> Message {
         KeyCode::Char('r') => Message::Reload,
         _ => Message::Noop,
     }
+}
+
+fn is_focused_select(state: &AppState) -> bool {
+    let tab = state.tabs.active();
+    let Some(fid) = tab.focused_field else {
+        return false;
+    };
+    tab.active_document()
+        .form_fields
+        .get(fid)
+        .is_some_and(|f| matches!(f.kind, FormControlKind::Select { .. }))
 }
 
 pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
@@ -829,10 +1007,12 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
             None
         }
         Message::FocusNextLink => {
+            state.tabs.active_mut().focused_field = None;
             state.cycle_link(true);
             None
         }
         Message::FocusPrevLink => {
+            state.tabs.active_mut().focused_field = None;
             state.cycle_link(false);
             None
         }
@@ -854,7 +1034,10 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
         }
         Message::ClearFocusOrSearch => {
             let tab = state.tabs.active_mut();
-            if tab.focused_link.is_some() {
+            if tab.focused_field.is_some() {
+                tab.focused_field = None;
+                state.status_message = "Cleared form focus".to_string();
+            } else if tab.focused_link.is_some() {
                 tab.focused_link = None;
                 state.status_message = "Cleared link focus".to_string();
             } else if !tab.search_query.is_empty() {
@@ -1193,6 +1376,155 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
             state.step_search_match(false);
             None
         }
+        // ==================== Forms (Phase 5A) ====================
+        Message::FocusNextField => {
+            state.cycle_form_field(true);
+            None
+        }
+        Message::FocusPrevField => {
+            state.cycle_form_field(false);
+            None
+        }
+        Message::ActivateFocusedField => {
+            let Some(field_id) = state.tabs.active().focused_field else {
+                return None;
+            };
+            let vw = state.viewport_width;
+            let kind_tag = state
+                .tabs
+                .active()
+                .active_document()
+                .form_fields
+                .get(field_id)
+                .map(|f| match f.kind {
+                    FormControlKind::Text { .. } | FormControlKind::Password { .. } => 0u8,
+                    FormControlKind::Checkbox { .. } => 1,
+                    FormControlKind::Radio { .. } => 2,
+                    FormControlKind::Select { .. } => 3,
+                    FormControlKind::Submit { .. } => 4,
+                    FormControlKind::Hidden { .. } => 5,
+                });
+
+            match kind_tag {
+                Some(0) => {
+                    state.mode = Mode::FormInput { field_id };
+                    state.status_message =
+                        "Editing field (Enter: submit form, Esc: done, Ctrl+u: clear)".to_string();
+                    None
+                }
+                Some(1) => {
+                    let tab = state.tabs.active_mut();
+                    let changed = toggle_checkbox(&mut tab.active_document_mut().form_fields, field_id);
+                    if changed {
+                        tab.invalidate_layout(vw);
+                        state.status_message = "Toggled checkbox".to_string();
+                    }
+                    None
+                }
+                Some(2) => {
+                    let tab = state.tabs.active_mut();
+                    let changed = select_radio(&mut tab.active_document_mut().form_fields, field_id);
+                    if changed {
+                        tab.invalidate_layout(vw);
+                        state.status_message = "Selected radio option".to_string();
+                    }
+                    None
+                }
+                Some(3) => {
+                    let tab = state.tabs.active_mut();
+                    let changed = tab
+                        .active_document_mut()
+                        .form_fields
+                        .get_mut(field_id)
+                        .is_some_and(|f| f.cycle_select(true));
+                    if changed {
+                        tab.invalidate_layout(vw);
+                        state.status_message = "Changed select option".to_string();
+                    }
+                    None
+                }
+                Some(4) => state.submit_form_for_field(field_id),
+                _ => None,
+            }
+        }
+        Message::FormCycleSelect { forward } => {
+            let Some(field_id) = state.tabs.active().focused_field else {
+                return None;
+            };
+            let vw = state.viewport_width;
+            let tab = state.tabs.active_mut();
+            let changed = tab
+                .active_document_mut()
+                .form_fields
+                .get_mut(field_id)
+                .is_some_and(|f| f.cycle_select(forward));
+            if changed {
+                tab.invalidate_layout(vw);
+                state.status_message = "Changed select option".to_string();
+            }
+            None
+        }
+        Message::FormEditChar(c) => {
+            if let Mode::FormInput { field_id } = state.mode {
+                let vw = state.viewport_width;
+                let tab = state.tabs.active_mut();
+                if let Some(val) = tab
+                    .active_document_mut()
+                    .form_fields
+                    .get_mut(field_id)
+                    .and_then(|f| f.text_value_mut())
+                {
+                    val.push(c);
+                    tab.invalidate_layout(vw);
+                }
+            }
+            None
+        }
+        Message::FormEditBackspace => {
+            if let Mode::FormInput { field_id } = state.mode {
+                let vw = state.viewport_width;
+                let tab = state.tabs.active_mut();
+                if let Some(val) = tab
+                    .active_document_mut()
+                    .form_fields
+                    .get_mut(field_id)
+                    .and_then(|f| f.text_value_mut())
+                {
+                    val.pop();
+                    tab.invalidate_layout(vw);
+                }
+            }
+            None
+        }
+        Message::FormEditClear => {
+            if let Mode::FormInput { field_id } = state.mode {
+                let vw = state.viewport_width;
+                let tab = state.tabs.active_mut();
+                if let Some(val) = tab
+                    .active_document_mut()
+                    .form_fields
+                    .get_mut(field_id)
+                    .and_then(|f| f.text_value_mut())
+                {
+                    val.clear();
+                    tab.invalidate_layout(vw);
+                }
+            }
+            None
+        }
+        Message::FormEditExit => {
+            state.mode = Mode::Normal;
+            state.status_message = "Finished editing field (Ctrl+n next, Enter on Submit)".to_string();
+            None
+        }
+        Message::FormEditSubmit => {
+            if let Mode::FormInput { field_id } = state.mode {
+                state.mode = Mode::Normal;
+                state.submit_form_for_field(field_id)
+            } else {
+                None
+            }
+        }
         // ==================== Reader Mode ====================
         Message::ToggleReaderMode => {
             let vw = state.viewport_width;
@@ -1492,12 +1824,17 @@ pub fn view(frame: &mut Frame, state: &AppState) {
         &[]
     };
 
+    let editing_field = matches!(state.mode, Mode::FormInput { .. });
     frame.render_widget(
         DocumentView::new(layout, tab.title())
-            .focused(state.mode == Mode::Normal && state.focus == FocusTarget::Document)
+            .focused(
+                (state.mode == Mode::Normal || editing_field)
+                    && state.focus == FocusTarget::Document,
+            )
             .reader_mode(tab.reader_mode)
             .scroll(tab.scroll_y, tab.scroll_x)
             .focused_link(tab.focused_link)
+            .focused_field(tab.focused_field, editing_field)
             .hints(hints_slice, &state.link_hints.typed)
             .search(&tab.search_matches, tab.active_search_match),
         doc_area,
@@ -1706,6 +2043,8 @@ mod tests {
                 id: "top".to_string(),
                 block_index: 0,
             }],
+            forms: Vec::new(),
+            form_fields: Vec::new(),
             source_html: None,
         };
 
@@ -1742,6 +2081,41 @@ mod tests {
         assert!(matches!(
             spawned,
             Some(Command::Fetch { url, .. }) if url == target_url
+        ));
+    }
+
+    #[test]
+    fn focuses_edits_and_submits_start_page_search_form() {
+        let mut state = AppState::new(100, 24);
+        // Focus first form control (Quick Search box) via 'i'
+        let msg = map_key(&state, key(KeyCode::Char('i')));
+        update(&mut state, msg);
+        assert_eq!(state.tabs.active().focused_field, Some(0));
+
+        // Press Enter to enter FormInput mode
+        let enter = map_key(&state, key(KeyCode::Enter));
+        update(&mut state, enter);
+        assert_eq!(state.mode, Mode::FormInput { field_id: 0 });
+
+        // Type "rust" (note: typing 'q' must not quit in FormInput mode!)
+        for ch in "rust q".chars() {
+            let m = map_key(&state, key(KeyCode::Char(ch)));
+            update(&mut state, m);
+        }
+        assert!(!state.should_quit);
+        assert_eq!(
+            state.tabs.active().active_document().form_fields[0].text_value(),
+            Some("rust q")
+        );
+
+        // Press Enter to submit the GET form
+        let submit = map_key(&state, key(KeyCode::Enter));
+        let cmd = update(&mut state, submit).expect("expected GET fetch command");
+        assert_eq!(state.mode, Mode::Normal);
+        assert!(matches!(
+            cmd,
+            Command::Fetch { url, .. }
+            if url.as_str() == "https://lite.duckduckgo.com/lite/?q=rust+q"
         ));
     }
 }

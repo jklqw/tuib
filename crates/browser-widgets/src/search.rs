@@ -110,6 +110,8 @@ mod tests {
             links: Vec::new(),
             headings: Vec::new(),
             anchors: Vec::new(),
+            forms: Vec::new(),
+            form_fields: Vec::new(),
             source_html: None,
         };
 

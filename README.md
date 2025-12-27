@@ -2,78 +2,44 @@
 
 A lightweight, minimal, terminal-based (TUI) web browser in Rust inspired by Basalt's three-crate architecture.
 
-## Current Milestone: Phase 4 — Tabs, Outline Pane, Search & Reader Mode
+## Current Milestone: Phase 5A — Interactive HTML Forms (GET & POST)
 
-- **Three-crate workspace** with strict dependency boundaries:
-  - `crates/browser-core`: Async HTTP/file fetcher (`reqwest` + pure-Rust TLS, streaming size caps, timeouts, redirect limits, charset decoding via `encoding_rs`), `Content-Type` dispatch, HTML5-to-IR parser (`scraper`), reversible heuristic **Reader Mode** (`reader.rs`), smart address resolution, same-document `#fragment` detection, per-tab `History`, and ANSI escape-sequence sanitization. **Zero UI/terminal dependencies.**
-  - `crates/browser-widgets`: Width-aware virtual-line layout engine (`LayoutCache`), `TabBar` widget, Basalt-inspired collapsible `OutlinePane` widget (`H1`–`H6` section jumps), live in-page text `search.rs` with active/inactive match highlighting across wrapped rows, Vimium link hints (`f` / `F`), `DocumentView`, interactive `AddressBar`, and mode-aware `StatusBar`.
-  - `crates/browser-tui`: Multi-tab `TabManager` with per-tab independent history, layout cache, Reader Mode toggle, search state, concurrent per-tab background fetches, bounded closed-tab undo stack (`u`), strict `FocusTarget` (`Document` / `Outline`), and isolated input modes (`Normal`, `AddressInput`, `LinkHints`, `SearchInput`).
+Phase 5 is split into three focused increments:
+- **Phase 5A (current):** HTML form parsing, layout (with masked password inputs), inline editing, and `GET`/`POST` (`application/x-www-form-urlencoded`) submission.
+- **Phase 5B (next):** Session cookies & bounded LRU HTTP cache (`Cache-Control` / `ETag` revalidation).
+- **Phase 5C:** Persistent bookmarks & global history (`0600` XDG storage) with a fuzzy-filter TUI modal.
 
-## Requirements
-
-- Rust 1.88+ (Edition 2024, required by `ratatui 0.30`)
+## Architecture
+- `crates/browser-core`: Pure domain logic (HTTP/file fetcher + form submission, HTML5-to-IR parser with `<form>`/`<input>`/`<textarea>`/`<select>`/`<button>`/`<label>` support, Reader Mode, history, ANSI sanitizer). **Zero UI dependencies.**
+- `crates/browser-widgets`: Width-aware `DocumentLayout` (with masked password bullets `•`, checkboxes `[x]`, radios `(•)`, selects `< ... >`, and submit buttons), `TabBar`, `OutlinePane`, `DocumentView`, `AddressBar`, and `StatusBar`.
+- `crates/browser-tui`: Multi-tab TEA state machine with `Mode::FormInput` inline editing, `i` / `Ctrl+n` / `Ctrl+p` control cycling, and non-blocking `GET`/`POST` form submission.
 
 ## Verify & Run
 
 ```bash
-# 1. Verify git history and integrity
+# 1. Verify git integrity and incremental commit history
 git fsck --full
 git log --oneline
 
-# 2. Run all unit, layout, reader mode, search, tab manager, and HTML fixture tests
+# 2. Run all unit, layout, form, reader mode, and HTML fixture tests
 cargo test --workspace
 
-# 3. Confirm zero UI crates exist in browser-core
-cargo tree -p browser-core
+# 3. Inspect parsed forms headlessly
+cargo run -p browser-tui -- --dump crates/browser-core/tests/fixtures/forms.html
 
-# 4. Headlessly inspect full DOM vs. Reader Mode on the noisy blog fixture
-cargo run -p browser-tui -- --dump crates/browser-core/tests/fixtures/noisy_blog.html
-cargo run -p browser-tui -- --dump --reader crates/browser-core/tests/fixtures/noisy_blog.html
-
-# 5. Launch the interactive multi-tab TUI browser
+# 4. Try interactive forms on the Start Page or the local forms fixture
 cargo run -p browser-tui
-cargo run -p browser-tui -- crates/browser-core/tests/fixtures/noisy_blog.html
+cargo run -p browser-tui -- crates/browser-core/tests/fixtures/forms.html
 ```
 
-## Controls (Phase 4)
+## Form Controls (Phase 5A)
 
-### Navigation, Tabs & Workspace (Normal Mode)
 | Key | Action |
 |---|---|
-| `j` / `k` or `Down` / `Up` | Scroll vertically line by line (or move selection in Outline Pane) |
-| `Ctrl+d` / `Ctrl+u` | Scroll half-page down / up |
-| `PageDown` / `Space` / `PageUp` | Scroll full page down / up |
-| `gg` / `Home` / `G` / `End` | Jump to top / bottom |
-| `h` / `l` or `Left` / `Right` | Pan wide code blocks / tables horizontally (`0` resets) |
-| `t` | Open a new tab |
-| `x` / `Ctrl+w` | Close current tab (saved to reopen stack) |
-| `u` | Reopen most recently closed tab |
-| `gt` / `]` and `gT` / `[` | Switch to next / previous tab (`Alt+1..9` jumps directly) |
-| `b` | Toggle collapsible Heading Outline Pane |
-| `Ctrl+o` / `go` | Switch focus between Document and Outline Pane |
-| `/` | Live in-page text search (`n` / `N` cycle matches) |
-| `R` | Toggle Reader Mode (reversible clutter-free view for current tab) |
-| `Tab` / `Shift+Tab` | Cycle focus through links (`Enter` follows, `gf` opens in new tab) |
-| `f` / `F` | Vimium Link Hints: follow in current tab (`f`) or open in new tab (`F`) |
-| `o` / `Ctrl+l` | Focus interactive Address Bar (URL, local file, or search query) |
-| `H` / `L` (`Alt+Left` / `Right`) | History Back / Forward (restores scroll & link focus) |
-| `r` | Reload current tab |
-| `y` / `Y` / `O` | Copy page URL / copy focused link URL / open target externally |
-| `Esc` | Return focus to Document / clear link focus / clear search highlights |
-| `q` / `Ctrl+c` | Quit cleanly |
-
-### Outline Pane Focused (`b` or `Ctrl+o`)
-| Key | Action |
-|---|---|
-| `j` / `k` or `Down` / `Up` | Move heading selection |
-| `gg` / `G` | Jump to first / last heading |
-| `Enter` | Scroll Document to selected heading and return focus to Document |
-| `Space` | Scroll Document to selected heading while staying in Outline Pane |
-| `Esc` / `Ctrl+o` | Return focus to Document (`b` closes the Outline Pane) |
-
-### In-Page Search Mode (`/`)
-| Key | Action |
-|---|---|
-| Type text | Live incremental match highlighting & jump to nearest match |
-| `Enter` | Commit search and return to Normal mode (`n`/`N` to cycle) |
-| `Esc` | Cancel and clear search highlights |
+| `i` / `Ctrl+n` / `Ctrl+p` | Focus / cycle interactive form controls |
+| `Enter` (on Text / Password) | Enter `FORM EDIT` mode (passwords render as `•`) |
+| `Enter` (in `FORM EDIT`) | Submit the parent form immediately (`GET` or `POST`) |
+| `Ctrl+u` / `Esc` (in `FORM EDIT`) | Clear text / exit editing back to Normal mode |
+| `Enter` (on Checkbox / Radio) | Toggle checkbox or switch radio group selection |
+| `Enter` / `Left` / `Right` (on Select) | Cycle dropdown options |
+| `Enter` (on Submit button) | Submit the form (`GET` query or `POST` form-urlencoded) |
