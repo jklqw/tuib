@@ -72,7 +72,8 @@ async fn main() -> ExitCode {
     let cfg = loaded_cfg.config;
     let mut startup_warnings = loaded_cfg.warnings;
 
-    let (theme_preset, theme, theme_warnings) = cfg.resolve_theme(cli.theme.as_deref());
+    let (theme_preset, mut theme, theme_warnings) = cfg.resolve_theme(cli.theme.as_deref());
+    theme.bidi_shaping = !cli.no_bidi && cfg.bidi_shaping;
     startup_warnings.extend(theme_warnings);
 
     let (keybindings, key_warnings) = cfg.resolve_keybindings();

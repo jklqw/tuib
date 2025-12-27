@@ -1,4 +1,4 @@
-# tui-browser (v1.5.0)
+# tui-browser (v1.6.0)
 
 A lightweight, fast, keyboard-first (with optional mouse support) terminal web browser in Rust inspired by Basalt's clean three-crate architecture.
 
@@ -9,6 +9,12 @@ A lightweight, fast, keyboard-first (with optional mouse support) terminal web b
 | `crates/browser-core` | Pure domain logic with **zero UI/terminal dependencies**: pure-Rust TLS HTTP/file fetcher + streaming downloads (`reqwest`), session `CookieStore`, bounded LRU `HttpCache` (`Cache-Control` / `ETag` / `304`), HTML5-to-IR parser (`scraper`), native RSS 2.0 & Atom feed parser (`feed.rs`), forms (`GET`/`POST`), reversible heuristic Reader Mode & View Source, Markdown/Plain-Text exporter (`export.rs`), open-tabs `SessionSnapshot` (`session.rs`), persistent JSONL bookmarks & history (`0600` perms), fuzzy search, and ANSI/DCS/BiDi sanitizer. |
 | `crates/browser-widgets` | Reusable `ratatui` widgets with unified role-based `Theme` styling and mouse hit-testing: `unicode-width` `DocumentLayout` & `LayoutCache`, `DocumentView`, `TabBar`, collapsible `OutlinePane`, `AddressBar`, `StatusBar`, `PickerModal`, `HelpModal`, `Toast`, and Vimium link hints. |
 | `crates/browser-tui` | Binary shell: async Elm-style (TEA) event loop, panic-safe terminal & mouse lifecycle guard, `TabManager` with session restore, layered TOML config + CLI overrides, custom keybinding validation, built-in `about:*` pages, and shell-free OS handoff. |
+
+## What's New in `v1.6.0`
+
+- **Zero-Dependency Syntax Highlighting (`browser-widgets::syntax`):** Colorizes keywords, types, strings, numbers, comments, attributes/macros, and unified diff hunks (`+`/`-`/`@@`) inside `Block::CodeBlock` and GitHub blobs across Rust, C/C++, Python, JS/TS, Bash, TOML, JSON, SQL, and Verilog/SystemVerilog.
+- **GitHub Diffs & Releases (`browser-core::github`):** Native rendering for `/commit/<sha>`, `/pull/<num>/files` (with automatic `.diff` fallback), and `/releases` asset downloads wired straight to `D`.
+- **BiDi & RTL Text Shaping (`browser-widgets::bidi`):** Full Arabic/Persian contextual glyph joining (`پ چ ژ گ ک ی`, Lam-Alef ligatures, ZWNJ) and visual RTL line reordering preserving embedded LTR numbers/URLs and accurate link hitboxes (toggle live with `:bidi` or disable via `--no-bidi`).
 
 ## What's New in `v1.5.0`
 

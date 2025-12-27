@@ -62,6 +62,7 @@ pub struct Theme {
     pub search_active_bg: Color,
     pub hint_bg: Color,
     pub hint_fg: Color,
+    pub bidi_shaping: bool,
 }
 
 impl Default for Theme {
@@ -94,6 +95,7 @@ impl Theme {
                 search_active_bg: Color::Magenta,
                 hint_bg: Color::Yellow,
                 hint_fg: Color::Black,
+                bidi_shaping: true,
             },
             ThemePreset::Dark => Self {
                 name: "dark".to_string(),
@@ -116,6 +118,7 @@ impl Theme {
                 search_active_bg: Color::Rgb(210, 166, 255),
                 hint_bg: Color::Rgb(255, 180, 84),
                 hint_fg: Color::Rgb(15, 20, 25),
+                bidi_shaping: true,
             },
             ThemePreset::Light => Self {
                 name: "light".to_string(),
@@ -138,6 +141,7 @@ impl Theme {
                 search_active_bg: Color::Rgb(171, 71, 188),
                 hint_bg: Color::Rgb(255, 193, 7),
                 hint_fg: Color::Black,
+                bidi_shaping: true,
             },
         }
     }

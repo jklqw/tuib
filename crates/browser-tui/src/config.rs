@@ -150,6 +150,8 @@ pub struct AppConfig {
     pub blocked_domains: Vec<String>,
     /// Extra simple CSS selectors (`#id`, `.class`, `[attr]`) to strip before layout.
     pub blocked_selectors: Vec<String>,
+    /// Enable Arabic/Persian contextual glyph shaping and visual BiDi/RTL reordering.
+    pub bidi_shaping: bool,
     /// Custom address-bar `!bang` aliases (e.g. `so = "https://stackoverflow.com/search?q={query}"`).
     pub bangs: HashMap<String, String>,
     pub theme: ThemeConfig,
@@ -185,6 +187,7 @@ impl Default for AppConfig {
             strip_tracking_params: true,
             blocked_domains: Vec::new(),
             blocked_selectors: Vec::new(),
+            bidi_shaping: true,
             bangs: HashMap::new(),
             theme: ThemeConfig {
                 preset: Some("default".to_string()),

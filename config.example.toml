@@ -1,10 +1,10 @@
-# tui-browser example configuration (v1.5.0)
+# tui-browser example configuration (v1.6.0)
 # Copy to: $XDG_CONFIG_HOME/tui-browser/config.toml (e.g., ~/.config/tui-browser/config.toml)
 # Every field is optional — launching without a config file works out of the box.
 
 homepage = "about:start"
 search_engine = "https://lite.duckduckgo.com/lite/?q={query}"
-user_agent = "tui-browser/1.5 (minimal terminal browser)"
+user_agent = "tui-browser/1.6 (minimal terminal browser)"
 timeout_secs = 20
 max_response_bytes = 5242880 # 5 MiB cap per page response
 
@@ -35,6 +35,7 @@ restore_session = true
 # strip_tracking_params = true
 # blocked_domains = ["ads.example.com"]
 # blocked_selectors = [".promo-popup"]
+# bidi_shaping = true
 
 [theme]
 # Bundled presets: "default", "dark", "light"

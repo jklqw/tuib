@@ -582,3 +582,34 @@ fn privacy_blocker_prunes_ad_and_cookie_banner_elements_before_layout() {
     assert!(!summary.contains("Accept all tracking cookies!"));
     assert!(!summary.contains("Buy Cheap Watches"));
 }
+
+#[test]
+fn parses_github_commit_diff_and_releases_with_downloadable_assets() {
+    let commit_url =
+        Url::parse("https://github.com/erikjuhani/basalt/commit/abcdef123456").unwrap();
+    let diff_doc = parse_html(&fixture("github_diff.html"), Some(&commit_url));
+    let diff_sum = diff_doc.debug_summary();
+    assert!(diff_sum.contains("src/syntax.rs"));
+    let diff_block = diff_doc
+        .blocks
+        .iter()
+        .find_map(|b| match b {
+            Block::CodeBlock {
+                lang: Some(l),
+                content,
+            } if l == "diff" => Some(content.as_str()),
+            _ => None,
+        })
+        .expect("expected diff CodeBlock");
+    assert!(diff_block.contains("@@ -1,2 +1,3 @@"));
+    assert!(diff_block.contains("-    old_call();"));
+    assert!(diff_block.contains("+    highlight_line();"));
+
+    let rel_url = Url::parse("https://github.com/erikjuhani/basalt/releases").unwrap();
+    let rel_doc = parse_html(&fixture("github_releases.html"), Some(&rel_url));
+    let rel_sum = rel_doc.debug_summary();
+    assert!(rel_sum.contains("v1.6.0 — Syntax & BiDi"));
+    assert!(rel_sum.contains("Arabic/Persian BiDi shaping"));
+    assert!(rel_doc.links.iter().any(|l| l.href.as_str()
+        == "https://github.com/erikjuhani/basalt/releases/download/v1.6.0/tui-browser-linux-x86_64.tar.gz"));
+}

@@ -73,7 +73,7 @@ fn help_sections() -> &'static [(&'static str, &'static [(&'static str, &'static
                 ),
                 (
                     ":",
-                    "Command Palette (:open, :cdp, :cdp-stop, :https-only, :blocker, :privacy, :theme)",
+                    "Command Palette (:open, :cdp, :https-only, :blocker, :bidi, :privacy, :theme)",
                 ),
                 (
                     "H / L (Alt+Left / Right)",

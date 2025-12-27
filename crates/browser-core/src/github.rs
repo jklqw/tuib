@@ -32,6 +32,21 @@ pub enum GitHubRoute {
         is_pr: bool,
         number: String,
     },
+    Commit {
+        owner: String,
+        repo: String,
+        sha: String,
+    },
+    PullFiles {
+        owner: String,
+        repo: String,
+        number: String,
+    },
+    Releases {
+        owner: String,
+        repo: String,
+        tag: Option<String>,
+    },
     Gist {
         user: String,
         id: String,
@@ -122,12 +137,40 @@ pub fn classify_github_url(url: &Url) -> GitHubRoute {
                 number: segs[3].to_string(),
             }
         }
+        Some("pull")
+            if segs.len() >= 5
+                && segs[3].chars().all(|c| c.is_ascii_digit())
+                && segs[4] == "files" =>
+        {
+            GitHubRoute::PullFiles {
+                owner: owner.to_string(),
+                repo: repo.to_string(),
+                number: segs[3].to_string(),
+            }
+        }
         Some("pull") if segs.len() >= 4 && segs[3].chars().all(|c| c.is_ascii_digit()) => {
             GitHubRoute::IssueOrPrDetail {
                 owner: owner.to_string(),
                 repo: repo.to_string(),
                 is_pr: true,
                 number: segs[3].to_string(),
+            }
+        }
+        Some("commit") if segs.len() >= 4 && !segs[3].is_empty() => GitHubRoute::Commit {
+            owner: owner.to_string(),
+            repo: repo.to_string(),
+            sha: segs[3].to_string(),
+        },
+        Some("releases") => {
+            let tag = if segs.len() >= 5 && segs[3] == "tag" {
+                Some(segs[4].to_string())
+            } else {
+                None
+            };
+            GitHubRoute::Releases {
+                owner: owner.to_string(),
+                repo: repo.to_string(),
+                tag,
             }
         }
         _ => GitHubRoute::Other,
@@ -151,8 +194,85 @@ pub fn raw_github_url(url: &Url) -> Option<Url> {
     }
 }
 
-/// Builds a rich, clutter-free [`Document`] for GitHub repository, tree, blob, issue/PR,
-/// and gist pages. Returns `None` for unrecognized routes so the standard HTML5 parser runs.
+/// Converts a GitHub `/commit/<sha>` or `/pull/<num>/files` URL into its raw `.diff` URL.
+pub fn raw_github_diff_url(url: &Url) -> Option<Url> {
+    match classify_github_url(url) {
+        GitHubRoute::Commit { owner, repo, sha } => {
+            Url::parse(&format!("https://github.com/{owner}/{repo}/commit/{sha}.diff")).ok()
+        }
+        GitHubRoute::PullFiles {
+            owner,
+            repo,
+            number,
+        } => Url::parse(&format!("https://github.com/{owner}/{repo}/pull/{number}.diff")).ok(),
+        _ => None,
+    }
+}
+
+/// Builds a structured GitHub diff [`Document`] directly from raw unified `.diff` text.
+pub fn build_diff_document_from_raw(page_url: &Url, raw_diff: &str) -> Option<Document> {
+    let (owner, repo, heading_title) = match classify_github_url(page_url) {
+        GitHubRoute::Commit { owner, repo, sha } => {
+            let short = &sha[..sha.len().min(10)];
+            (owner, repo, format!("Commit {short}"))
+        }
+        GitHubRoute::PullFiles {
+            owner,
+            repo,
+            number,
+        } => (owner, repo, format!("Pull Request #{number} Diff")),
+        _ => return None,
+    };
+
+    let mut doc = build_repo_scaffold(
+        page_url,
+        &owner,
+        &repo,
+        &format!("{heading_title} · {owner}/{repo}"),
+    );
+    let nav = build_repo_nav(&mut doc.links, &owner, &repo);
+    doc.blocks.push(Block::NavBar(nav));
+
+    let sections = split_unified_diff_by_file(raw_diff);
+    if sections.is_empty() {
+        return None;
+    }
+
+    doc.blocks.push(Block::Paragraph(vec![
+        InlineSpan::bold("Changed files: "),
+        InlineSpan::code(sections.len().to_string()),
+    ]));
+
+    for (idx, (filename, hunk_text)) in sections.into_iter().enumerate() {
+        let block_index = doc.blocks.len();
+        let frag = format!("diff-file-{idx}");
+        doc.headings.push(Heading {
+            level: 2,
+            text: filename.clone(),
+            block_index,
+            fragment: Some(frag.clone()),
+        });
+        doc.anchors.push(Anchor {
+            id: frag.clone(),
+            block_index,
+        });
+        doc.blocks.push(Block::Heading {
+            level: 2,
+            spans: vec![InlineSpan::plain(filename)],
+            fragment: Some(frag),
+        });
+        doc.blocks.push(Block::CodeBlock {
+            lang: Some("diff".to_string()),
+            content: sanitize_terminal_text(&hunk_text),
+        });
+    }
+
+    doc.source_html = Some(raw_diff.to_string());
+    Some(doc)
+}
+
+/// Builds a rich, clutter-free [`Document`] for GitHub repository, tree, blob, commit/PR diff,
+/// releases, issue/PR, and gist pages. Returns `None` for unrecognized routes so the standard HTML5 parser runs.
 pub fn try_parse_github_html(html: &str, page_url: &Url) -> Option<Document> {
     if !is_github_host(page_url) {
         return None;
@@ -203,6 +323,29 @@ pub fn try_parse_github_html(html: &str, page_url: &Url) -> Option<Document> {
             is_pr,
             number,
         } => parse_github_issue_or_pr(&dom, page_url, &owner, &repo, is_pr, &number, html),
+        GitHubRoute::Commit { owner, repo, sha } => parse_github_diff_html(
+            &dom,
+            page_url,
+            &owner,
+            &repo,
+            &format!("Commit {}", &sha[..sha.len().min(10)]),
+            html,
+        ),
+        GitHubRoute::PullFiles {
+            owner,
+            repo,
+            number,
+        } => parse_github_diff_html(
+            &dom,
+            page_url,
+            &owner,
+            &repo,
+            &format!("PR #{number} Files"),
+            html,
+        ),
+        GitHubRoute::Releases { owner, repo, tag } => {
+            parse_github_releases(&dom, page_url, &owner, &repo, tag.as_deref(), html)
+        }
         GitHubRoute::Gist { user, id } => parse_github_gist(&dom, page_url, &user, &id, html),
         GitHubRoute::Other => None,
     }
@@ -1004,6 +1147,282 @@ pub fn detect_lang_from_path(path: &str) -> Option<&'static str> {
         "sql" => Some("sql"),
         _ => None,
     }
+}
+
+
+fn split_unified_diff_by_file(raw_diff: &str) -> Vec<(String, String)> {
+    let mut sections: Vec<(String, Vec<&str>)> = Vec::new();
+    for line in raw_diff.lines() {
+        if let Some(rest) = line.strip_prefix("diff --git ") {
+            let filename = rest
+                .split_whitespace()
+                .last()
+                .map(|p| p.strip_prefix("b/").unwrap_or(p))
+                .unwrap_or("file")
+                .to_string();
+            sections.push((filename, vec![line]));
+        } else if let Some((_, lines)) = sections.last_mut() {
+            lines.push(line);
+        } else if !line.trim().is_empty() {
+            sections.push(("patch".to_string(), vec![line]));
+        }
+    }
+    sections
+        .into_iter()
+        .map(|(name, lines)| (name, lines.join("\n")))
+        .collect()
+}
+
+fn parse_github_diff_html(
+    dom: &Html,
+    page_url: &Url,
+    owner: &str,
+    repo: &str,
+    label: &str,
+    raw_html: &str,
+) -> Option<Document> {
+    let file_sel = Selector::parse("div.file, div.js-file").expect("static selector");
+    let files: Vec<ElementRef<'_>> = dom.select(&file_sel).collect();
+    if files.is_empty() {
+        return None;
+    }
+
+    let commit_title = extract_first_text(dom, ".commit-title, h1.gh-header-title, bdi")
+        .unwrap_or_else(|| label.to_string());
+    let mut doc = build_repo_scaffold(
+        page_url,
+        owner,
+        repo,
+        &format!("{commit_title} · {owner}/{repo}"),
+    );
+    let nav = build_repo_nav(&mut doc.links, owner, repo);
+    doc.blocks.push(Block::NavBar(nav));
+
+    if let Some(diff_url) = raw_github_diff_url(page_url) {
+        doc.blocks.push(Block::Paragraph(vec![
+            InlineSpan::bold("Files changed: "),
+            InlineSpan::code(files.len().to_string()),
+            InlineSpan::plain("  ·  "),
+            push_link_span(&mut doc.links, diff_url, "Raw .diff".to_string()),
+        ]));
+    }
+
+    let header_sel = Selector::parse(".file-info a, .file-header a[title], [data-path]")
+        .expect("static selector");
+    let line_sel = Selector::parse("td.blob-code-inner, .blob-code-hunk").expect("static selector");
+
+    let mut extracted_any = false;
+    for (idx, file_el) in files.iter().enumerate() {
+        let filename = file_el
+            .value()
+            .attr("data-tagsearch-path")
+            .or_else(|| file_el.value().attr("data-path"))
+            .map(str::to_string)
+            .or_else(|| {
+                file_el.select(&header_sel).next().and_then(|el| {
+                    el.value()
+                        .attr("data-path")
+                        .or_else(|| el.value().attr("title"))
+                        .map(str::to_string)
+                        .or_else(|| {
+                            let t: String = el.text().collect();
+                            let clean = sanitize_inline_text(&t).trim().to_string();
+                            (!clean.is_empty()).then_some(clean)
+                        })
+                })
+            })
+            .unwrap_or_else(|| format!("file-{}", idx + 1));
+
+        let mut diff_lines = Vec::new();
+        for cell in file_el.select(&line_sel) {
+            let classes: Vec<&str> = cell.value().classes().collect();
+            let raw_text: String = cell.text().collect();
+            let cleaned = sanitize_terminal_text(&raw_text)
+                .trim_end_matches('\n')
+                .to_string();
+            let marker = cell.value().attr("data-code-marker").unwrap_or("");
+            let line = if classes.iter().any(|c| *c == "blob-code-hunk") {
+                cleaned
+            } else if marker == "+" || classes.iter().any(|c| c.contains("addition")) {
+                if cleaned.starts_with('+') {
+                    cleaned
+                } else {
+                    format!("+{cleaned}")
+                }
+            } else if marker == "-" || classes.iter().any(|c| c.contains("deletion")) {
+                if cleaned.starts_with('-') {
+                    cleaned
+                } else {
+                    format!("-{cleaned}")
+                }
+            } else if cleaned.starts_with([' ', '+', '-', '@']) {
+                cleaned
+            } else {
+                format!(" {cleaned}")
+            };
+            diff_lines.push(line);
+        }
+
+        if diff_lines.is_empty() {
+            continue;
+        }
+        extracted_any = true;
+        let block_index = doc.blocks.len();
+        let frag = format!("diff-file-{idx}");
+        doc.headings.push(Heading {
+            level: 2,
+            text: filename.clone(),
+            block_index,
+            fragment: Some(frag.clone()),
+        });
+        doc.anchors.push(Anchor {
+            id: frag.clone(),
+            block_index,
+        });
+        doc.blocks.push(Block::Heading {
+            level: 2,
+            spans: vec![InlineSpan::plain(filename)],
+            fragment: Some(frag),
+        });
+        doc.blocks.push(Block::CodeBlock {
+            lang: Some("diff".to_string()),
+            content: diff_lines.join("\n"),
+        });
+    }
+
+    if !extracted_any {
+        return None;
+    }
+    doc.source_html = Some(raw_html.to_string());
+    Some(doc)
+}
+
+fn parse_github_releases(
+    dom: &Html,
+    page_url: &Url,
+    owner: &str,
+    repo: &str,
+    tag: Option<&str>,
+    raw_html: &str,
+) -> Option<Document> {
+    let sec_sel = Selector::parse("section[aria-labelledby], div.release, div[data-hpc] section")
+        .expect("static selector");
+    let sections: Vec<ElementRef<'_>> = dom.select(&sec_sel).collect();
+    if sections.is_empty() {
+        return None;
+    }
+
+    let heading_title = match tag {
+        Some(t) => format!("Release {t} · {owner}/{repo}"),
+        None => format!("Releases · {owner}/{repo}"),
+    };
+    let mut doc = build_repo_scaffold(page_url, owner, repo, &heading_title);
+    let nav = build_repo_nav(&mut doc.links, owner, repo);
+    doc.blocks.push(Block::NavBar(nav));
+
+    let title_sel =
+        Selector::parse("h1, h2 a, a.Link--primary, span.f1").expect("static selector");
+    let time_sel = Selector::parse("relative-time, time").expect("static selector");
+    let body_sel = Selector::parse("div.markdown-body").expect("static selector");
+    let asset_sel = Selector::parse("a[href]").expect("static selector");
+
+    let mut found_release = false;
+    for (idx, sec) in sections.iter().enumerate() {
+        let Some(title_el) = sec.select(&title_sel).next() else {
+            continue;
+        };
+        let raw_title: String = title_el.text().collect();
+        let rel_title = sanitize_inline_text(&raw_title).trim().to_string();
+        if rel_title.is_empty() {
+            continue;
+        }
+        found_release = true;
+
+        let block_index = doc.blocks.len();
+        let frag = format!("release-{idx}");
+        doc.headings.push(Heading {
+            level: 2,
+            text: rel_title.clone(),
+            block_index,
+            fragment: Some(frag.clone()),
+        });
+        doc.anchors.push(Anchor {
+            id: frag.clone(),
+            block_index,
+        });
+        doc.blocks.push(Block::Heading {
+            level: 2,
+            spans: vec![InlineSpan::plain(rel_title)],
+            fragment: Some(frag),
+        });
+
+        if let Some(time_el) = sec.select(&time_sel).next() {
+            let dt = time_el
+                .value()
+                .attr("datetime")
+                .map(str::to_string)
+                .unwrap_or_else(|| {
+                    let t: String = time_el.text().collect();
+                    sanitize_inline_text(&t).trim().to_string()
+                });
+            if !dt.is_empty() {
+                doc.blocks.push(Block::Paragraph(vec![
+                    InlineSpan::bold("Published: "),
+                    InlineSpan::italic(dt),
+                ]));
+            }
+        }
+
+        if let Some(body) = sec.select(&body_sel).next() {
+            append_parsed_subtree(&mut doc, dom, body, page_url);
+        }
+
+        // Collect downloadable release assets (`/releases/download/` or `/archive/`).
+        let mut asset_items = Vec::new();
+        for a in sec.select(&asset_sel) {
+            let Some(href) = a.value().attr("href") else {
+                continue;
+            };
+            if !href.contains("/releases/download/") && !href.contains("/archive/") {
+                continue;
+            }
+            let Ok(abs_url) = page_url.join(href) else {
+                continue;
+            };
+            let label_raw: String = a.text().collect();
+            let label = sanitize_inline_text(&label_raw).trim().to_string();
+            let name = if label.is_empty() {
+                abs_url
+                    .path_segments()
+                    .and_then(|mut s| s.next_back())
+                    .unwrap_or("asset")
+                    .to_string()
+            } else {
+                label
+            };
+            asset_items.push(vec![
+                InlineSpan::plain("⬇ "),
+                push_link_span(&mut doc.links, abs_url, name),
+                InlineSpan::italic("  (focus & press D to download)"),
+            ]);
+        }
+
+        if !asset_items.is_empty() {
+            doc.blocks.push(Block::Paragraph(vec![InlineSpan::bold("Assets:")]));
+            doc.blocks.push(Block::List {
+                ordered: false,
+                items: asset_items,
+            });
+        }
+
+        doc.blocks.push(Block::Rule);
+    }
+
+    if !found_release {
+        return None;
+    }
+    doc.source_html = Some(raw_html.to_string());
+    Some(doc)
 }
 
 #[cfg(test)]

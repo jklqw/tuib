@@ -5,6 +5,7 @@ use browser_widgets::ThemePreset;
 pub const PALETTE_COMMANDS: &[&str] = &[
     "about",
     "back",
+    "bidi",
     "blocker",
     "bookmarks",
     "cdp",
@@ -42,6 +43,7 @@ pub enum PaletteAction {
     StopCdp,
     ToggleHttpsOnly,
     ToggleBlocker,
+    ToggleBidi,
     ShowPrivacyStatus,
     OpenVerify,
     Export(ExportFormat),
@@ -121,6 +123,7 @@ pub fn parse_command(raw: &str) -> Result<PaletteAction, String> {
         "cdp-stop" | "stop-cdp" => Ok(PaletteAction::StopCdp),
         "https-only" | "https" => Ok(PaletteAction::ToggleHttpsOnly),
         "blocker" | "adblock" | "shield" => Ok(PaletteAction::ToggleBlocker),
+        "bidi" | "rtl" => Ok(PaletteAction::ToggleBidi),
         "privacy" | "proxy" => Ok(PaletteAction::ShowPrivacyStatus),
         "verify" => Ok(PaletteAction::OpenVerify),
         "export" | "save" => match rest.to_ascii_lowercase().as_str() {

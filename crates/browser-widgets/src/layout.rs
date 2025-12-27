@@ -2,7 +2,7 @@ use browser_core::{Block as DocBlock, Document, FormControlKind, FormField, Inli
 use ratatui::style::{Modifier, Style};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use crate::theme::Theme;
+use crate::{bidi::apply_bidi_to_layout, syntax::highlight_code_line, theme::Theme};
 
 /// A styled text fragment on a laid-out virtual terminal row.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -202,6 +202,10 @@ impl DocumentLayout {
                     .min(max_row),
             })
             .collect();
+
+        if theme.bidi_shaping {
+            apply_bidi_to_layout(&mut builder.lines, &mut builder.links, effective_width);
+        }
 
         let max_scrollable_width = builder
             .lines
@@ -552,7 +556,6 @@ impl<'t> LayoutBuilder<'t> {
             }
             DocBlock::CodeBlock { lang, content } => {
                 let border_style = Style::default().fg(self.theme.border);
-                let code_style = Style::default().fg(self.theme.code);
 
                 let label = lang
                     .as_deref()
@@ -577,7 +580,9 @@ impl<'t> LayoutBuilder<'t> {
                         scrollable_x: true,
                     };
                     vline.push_span(VirtualSpan::new("│ ", border_style, None));
-                    vline.push_span(VirtualSpan::new(raw_line, code_style, None));
+                    for tok in highlight_code_line(raw_line, lang.as_deref(), self.theme) {
+                        vline.push_span(tok);
+                    }
                     self.lines.push(vline);
                 }
 

@@ -226,7 +226,7 @@ impl Document {
                     fragment: Some("top".to_string()),
                 },
                 Block::Paragraph(vec![
-                    InlineSpan::bold("v1.5.0 ready: "),
+                    InlineSpan::bold("v1.6.0 ready: "),
                     InlineSpan::plain("Command Palette ("),
                     InlineSpan::code(":"),
                     InlineSpan::plain("), address-bar bangs ("),
@@ -243,7 +243,7 @@ impl Document {
                     InlineSpan::code("gV"),
                     InlineSpan::plain("), privacy shield & proxy ("),
                     InlineSpan::code(":privacy"),
-                    InlineSpan::plain("), and MathJax ("),
+                    InlineSpan::plain("), syntax highlighting, GitHub diffs/releases, BiDi/RTL shaping, and MathJax ("),
                     InlineSpan::math("∑ᵢ₌₁ⁿ i = n(n+1)/2"),
                     InlineSpan::plain(")."),
                 ]),

@@ -2,6 +2,11 @@
 
 All notable milestones of `tui-browser`, organized by incremental development phase.
 
+## [1.6.0] — Phase 13: Syntax Highlighting, GitHub Diffs/Releases & BiDi/RTL Text Shaping
+- **Zero-Dependency Syntax Highlighting (`browser-widgets::syntax`):** Tokenizes and highlights `Block::CodeBlock` and GitHub blob views using role-based `Theme` colors across Rust, C/C++, Python, JS/TS, Bash, TOML, JSON, SQL, Verilog/SystemVerilog, and unified Diffs (`+` green, `-` red, `@@` cyan), while preserving muted line-number gutters (`12 | ...`).
+- **GitHub Diffs & Releases View (`browser-core::github` + `http.rs`):** Added native routes for `/commit/<sha>`, `/pull/<num>/files` (with automatic `.diff` fallback when JS omits inline rows), and `/releases` / `/releases/tag/<tag>` listing release notes and downloadable assets ready for streaming download (`D`).
+- **BiDi & RTL Text Shaping (`browser-widgets::bidi`):** Added zero-dependency Arabic/Persian contextual glyph joining (Presentation Forms-B + Persian `پ چ ژ گ ک ی` + Lam-Alef ligatures + ZWNJ handling), visual RTL reordering preserving embedded LTR words/numbers/links, bracket mirroring, right-alignment, and live toggling via `:bidi`, `--no-bidi`, or `bidi_shaping = true` in `config.toml`.
+
 ## [1.5.0] — Phase 12: Persistent Keep-Alive CDP, Proxy Support, HTTPS-Only & Tracker Blocker
 - **Persistent Keep-Alive Chromium CDP (`browser-core::cdp::PersistentCdpManager`):** Reuses one warm background headless Chromium process across consecutive CDP verifications (opening/closing isolated tabs per request via `/json/new` and `/json/close`), automatically restarts if exited, and terminates cleanly on app exit or via `:cdp-stop` (`--no-cdp-keep-alive` to disable).
 - **Proxy Support (`reqwest` `socks` feature + `--proxy` / `proxy`):** Supports `http://`, `https://`, `socks5://`, and `socks5h://` proxies for both `HttpClient` and Chromium CDP (`--proxy-server`).

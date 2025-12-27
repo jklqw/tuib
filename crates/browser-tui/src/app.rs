@@ -442,6 +442,7 @@ pub enum Message {
     HelpClose,
     CycleTheme,
     SetTheme(ThemePreset),
+    ToggleBidiShaping,
     // Reader Mode & View Source
     ToggleReaderMode,
     ToggleViewSource,
@@ -2947,8 +2948,10 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
             update(state, Message::SetTheme(next))
         }
         Message::SetTheme(preset) => {
+            let preserve_bidi = state.theme.bidi_shaping;
             state.theme_preset = preset;
             state.theme = Theme::from_preset(preset);
+            state.theme.bidi_shaping = preserve_bidi;
             state.theme_version = state.theme_version.wrapping_add(1);
             let w = state.viewport_width;
             let tv = state.theme_version;
@@ -2958,6 +2961,22 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
                 .active_mut()
                 .ensure_layout_with_theme(w, tv, theme);
             let msg = format!("Theme switched to '{}'", state.theme.name);
+            state.status_message = msg.clone();
+            state.push_toast(msg, ToastLevel::Info);
+            None
+        }
+        Message::ToggleBidiShaping => {
+            state.theme.bidi_shaping = !state.theme.bidi_shaping;
+            state.theme_version = state.theme_version.wrapping_add(1);
+            let w = state.viewport_width;
+            let tv = state.theme_version;
+            let theme = &state.theme;
+            let _ = state
+                .tabs
+                .active_mut()
+                .ensure_layout_with_theme(w, tv, theme);
+            let label = if state.theme.bidi_shaping { "ON" } else { "OFF" };
+            let msg = format!("BiDi / RTL text shaping: {label}");
             state.status_message = msg.clone();
             state.push_toast(msg, ToastLevel::Info);
             None
@@ -3359,6 +3378,7 @@ fn execute_palette_command(state: &mut AppState, raw: &str) -> Option<Command> {
         PaletteAction::StopCdp => update(state, Message::StopCdp),
         PaletteAction::ToggleHttpsOnly => update(state, Message::ToggleHttpsOnly),
         PaletteAction::ToggleBlocker => update(state, Message::ToggleBlocker),
+        PaletteAction::ToggleBidi => update(state, Message::ToggleBidiShaping),
         PaletteAction::ShowPrivacyStatus => update(state, Message::ShowPrivacyStatus),
         PaletteAction::OpenVerify => update(state, Message::OpenVerifyModal),
         PaletteAction::Export(ExportFormat::Markdown) => update(state, Message::ExportMarkdown),

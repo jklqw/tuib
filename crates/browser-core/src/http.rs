@@ -28,11 +28,14 @@ use crate::{
     export::{safe_download_filename, unique_output_path},
     feed::{looks_like_feed, parse_feed},
     forms::{FormMethod, FormSubmission},
-    github::{build_blob_document_from_raw, raw_github_url},
+    github::{
+        build_blob_document_from_raw, build_diff_document_from_raw, raw_github_diff_url,
+        raw_github_url,
+    },
     html::{ParseOptions, parse_html_with_options},
 };
 
-pub const DEFAULT_USER_AGENT: &str = "tui-browser/1.5 (minimal terminal browser)";
+pub const DEFAULT_USER_AGENT: &str = "tui-browser/1.6 (minimal terminal browser)";
 pub const DEFAULT_MAX_RESPONSE_BYTES: usize = 5 * 1024 * 1024; // 5 MiB
 pub const DEFAULT_MAX_DOWNLOAD_BYTES: usize = 50 * 1024 * 1024; // 50 MiB
 
@@ -742,6 +745,34 @@ impl HttpClient {
             if let Some(blob_doc) = build_blob_document_from_raw(&final_url, &raw_text) {
                 return Ok(LoadResult {
                     document: blob_doc,
+                    status,
+                    from_cache,
+                    revalidated,
+                    challenge: None,
+                });
+            }
+        }
+
+        // If this is a GitHub commit or PR `/files` page without inline diff hunks,
+        // transparently fetch the raw `.diff` URL for syntax-highlighted diff rendering.
+        if let Some(diff_url) = raw_github_diff_url(&final_url)
+            && !document
+                .blocks
+                .iter()
+                .any(|b| {
+                    matches!(
+                        b,
+                        crate::document::Block::CodeBlock { lang: Some(l), .. } if l == "diff"
+                    )
+                })
+            && let Ok((diff_resp, _, _, None)) =
+                self.fetch_http_cached(&diff_url, CachePolicy::Default).await
+            && diff_resp.status == 200
+        {
+            let diff_text = diff_resp.decode_text();
+            if let Some(diff_doc) = build_diff_document_from_raw(&final_url, &diff_text) {
+                return Ok(LoadResult {
+                    document: diff_doc,
                     status,
                     from_cache,
                     revalidated,

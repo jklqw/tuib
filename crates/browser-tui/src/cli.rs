@@ -108,6 +108,10 @@ pub struct Cli {
     #[arg(long)]
     pub no_blocker: bool,
 
+    /// Disable Arabic/Persian contextual glyph shaping and visual BiDi/RTL reordering
+    #[arg(long)]
+    pub no_bidi: bool,
+
     /// Disable the in-memory LRU HTTP response cache
     #[arg(long)]
     pub no_cache: bool,
