@@ -1,4 +1,4 @@
-# tui-browser (v1.6.0)
+# tui-browser (v1.7.0)
 
 A lightweight, fast, keyboard-first (with optional mouse support) terminal web browser in Rust inspired by Basalt's clean three-crate architecture.
 
@@ -9,6 +9,14 @@ A lightweight, fast, keyboard-first (with optional mouse support) terminal web b
 | `crates/browser-core` | Pure domain logic with **zero UI/terminal dependencies**: pure-Rust TLS HTTP/file fetcher + streaming downloads (`reqwest`), session `CookieStore`, bounded LRU `HttpCache` (`Cache-Control` / `ETag` / `304`), HTML5-to-IR parser (`scraper`), native RSS 2.0 & Atom feed parser (`feed.rs`), forms (`GET`/`POST`), reversible heuristic Reader Mode & View Source, Markdown/Plain-Text exporter (`export.rs`), open-tabs `SessionSnapshot` (`session.rs`), persistent JSONL bookmarks & history (`0600` perms), fuzzy search, and ANSI/DCS/BiDi sanitizer. |
 | `crates/browser-widgets` | Reusable `ratatui` widgets with unified role-based `Theme` styling and mouse hit-testing: `unicode-width` `DocumentLayout` & `LayoutCache`, `DocumentView`, `TabBar`, collapsible `OutlinePane`, `AddressBar`, `StatusBar`, `PickerModal`, `HelpModal`, `Toast`, and Vimium link hints. |
 | `crates/browser-tui` | Binary shell: async Elm-style (TEA) event loop, panic-safe terminal & mouse lifecycle guard, `TabManager` with session restore, layered TOML config + CLI overrides, custom keybinding validation, built-in `about:*` pages, and shell-free OS handoff. |
+
+## What's New in `v1.7.0`
+
+- **Terminal Inline Images (`--images` / `I` / `:images`):** Opt-in pure-Rust PNG/JPEG/GIF/WebP decoding with Kitty/Sixel protocol detection & encoders plus Ratatui-native truecolor Unicode half-block (`▀`) rendering inside the scrollable viewport (`:image-proto auto|halfblock|kitty|sixel`).
+- **Site-Specific Native Views (`browser-core::sites`):**
+  - **Codeforces JSON API:** Instant structured tables for `/contests`, `/problemset` (`?tags=...`), `/profile/<handle>`, and `/submissions/<handle>` directly from `codeforces.com/api/*`.
+  - **arXiv (`arxiv.org/abs/<id>`):** Dedicated paper card with metadata table, MathJax-rendered abstract, and direct `⬇ Download PDF` (`D`), `HTML Version`, and `TeX Source` links.
+  - **Wikipedia Polish:** Strips `[edit]` links, Vector chrome, navboxes, and footer clutter while keeping lead summaries, infoboxes, and equations crisp.
 
 ## What's New in `v1.6.0`
 

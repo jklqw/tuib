@@ -33,9 +33,18 @@ use crate::{
         raw_github_url,
     },
     html::{ParseOptions, parse_html_with_options},
+    media::{
+        DEFAULT_IMAGE_MAX_HEIGHT, DEFAULT_IMAGE_MAX_WIDTH, ImageProtocol, MAX_INLINE_IMAGE_BYTES,
+        MAX_INLINE_IMAGES_PER_PAGE, decode_image_bytes,
+    },
+    sites::{
+        CodeforcesApiRoute, classify_codeforces_api_route, codeforces_api_endpoint,
+        parse_codeforces_contests_json, parse_codeforces_problemset_json,
+        parse_codeforces_profile_json, parse_codeforces_submissions_json,
+    },
 };
 
-pub const DEFAULT_USER_AGENT: &str = "tui-browser/1.6 (minimal terminal browser)";
+pub const DEFAULT_USER_AGENT: &str = "tui-browser/1.7 (minimal terminal browser)";
 pub const DEFAULT_MAX_RESPONSE_BYTES: usize = 5 * 1024 * 1024; // 5 MiB
 pub const DEFAULT_MAX_DOWNLOAD_BYTES: usize = 50 * 1024 * 1024; // 50 MiB
 
@@ -56,6 +65,12 @@ pub struct HttpConfig {
     pub proxy: Option<String>,
     /// Privacy, HTTPS-Only upgrade, Referer stripping, and tracker/ad blocker configuration.
     pub privacy: PrivacyConfig,
+    /// Fetch and decode inline `<img>` graphics for terminal rendering (opt-in).
+    pub images_enabled: bool,
+    /// Preferred terminal image protocol (`auto`, `halfblock`, `kitty`, `sixel`).
+    pub image_protocol: ImageProtocol,
+    /// Use fast native site APIs (e.g. Codeforces JSON API) where available.
+    pub native_site_apis: bool,
 }
 
 impl Default for HttpConfig {
@@ -72,6 +87,9 @@ impl Default for HttpConfig {
             cdp: CdpConfig::default(),
             proxy: None,
             privacy: PrivacyConfig::default(),
+            images_enabled: false,
+            image_protocol: ImageProtocol::Auto,
+            native_site_apis: true,
         }
     }
 }
@@ -328,6 +346,8 @@ pub struct HttpClient {
     cache: Arc<Mutex<HttpCache>>,
     host_profiles: Arc<Mutex<HashMap<String, HostProfile>>>,
     privacy: Arc<Mutex<PrivacyConfig>>,
+    images_enabled: Arc<std::sync::atomic::AtomicBool>,
+    image_protocol: Arc<Mutex<ImageProtocol>>,
     cdp_manager: Arc<tokio::sync::Mutex<PersistentCdpManager>>,
 }
 
@@ -363,6 +383,8 @@ impl HttpClient {
             .build()
             .map_err(|e| CoreError::Http(e.to_string()))?;
         let privacy = Arc::new(Mutex::new(config.privacy.clone()));
+        let images_enabled = Arc::new(std::sync::atomic::AtomicBool::new(config.images_enabled));
+        let image_protocol = Arc::new(Mutex::new(config.image_protocol));
 
         Ok(Self {
             client,
@@ -371,6 +393,8 @@ impl HttpClient {
             cache,
             host_profiles: Arc::new(Mutex::new(HashMap::new())),
             privacy,
+            images_enabled,
+            image_protocol,
             cdp_manager: Arc::new(tokio::sync::Mutex::new(PersistentCdpManager::new())),
         })
     }
@@ -400,6 +424,155 @@ impl HttpClient {
 
     pub fn proxy_url(&self) -> Option<&str> {
         self.config.proxy.as_deref()
+    }
+
+    pub fn images_enabled(&self) -> bool {
+        self.images_enabled
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub fn toggle_images(&self) -> bool {
+        let prev = self
+            .images_enabled
+            .fetch_xor(true, std::sync::atomic::Ordering::Relaxed);
+        !prev
+    }
+
+    pub fn image_protocol(&self) -> ImageProtocol {
+        self.image_protocol
+            .lock()
+            .map(|p| *p)
+            .unwrap_or(ImageProtocol::Auto)
+    }
+
+    pub fn set_image_protocol(&self, proto: ImageProtocol) {
+        if let Ok(mut guard) = self.image_protocol.lock() {
+            *guard = proto;
+        }
+    }
+
+    /// Fetches and decodes up to [`MAX_INLINE_IMAGES_PER_PAGE`] `Block::Image` entries on `doc`,
+    /// respecting tracker blocking, proxy settings, and [`MAX_INLINE_IMAGE_BYTES`].
+    pub async fn fetch_document_images(&self, doc: &mut Document) -> usize {
+        let mut loaded = 0usize;
+        for block in &mut doc.blocks {
+            if loaded >= MAX_INLINE_IMAGES_PER_PAGE {
+                break;
+            }
+            let crate::document::Block::Image { url, pixels, .. } = block else {
+                continue;
+            };
+            if pixels.is_some() {
+                continue;
+            }
+            if let Ok(bytes) = self.fetch_image_bytes(url).await
+                && let Ok(decoded) =
+                    decode_image_bytes(&bytes, DEFAULT_IMAGE_MAX_WIDTH, DEFAULT_IMAGE_MAX_HEIGHT)
+            {
+                *pixels = Some(decoded);
+                loaded += 1;
+            }
+        }
+        loaded
+    }
+
+    async fn fetch_image_bytes(&self, url: &Url) -> Result<Vec<u8>, CoreError> {
+        match url.scheme() {
+            "file" => {
+                let path = url
+                    .to_file_path()
+                    .map_err(|_| CoreError::InvalidUrl(url.to_string()))?;
+                let bytes = tokio::task::spawn_blocking(move || fs::read(&path))
+                    .await
+                    .map_err(|e| CoreError::Http(e.to_string()))??;
+                if bytes.len() > MAX_INLINE_IMAGE_BYTES {
+                    return Err(CoreError::ResponseTooLarge {
+                        limit_bytes: MAX_INLINE_IMAGE_BYTES,
+                    });
+                }
+                Ok(bytes)
+            }
+            "http" | "https" => {
+                let target = self.prepare_network_url(url)?;
+                let mut resp = self
+                    .apply_browser_headers(self.client.get(target.as_str()), &target)
+                    .send()
+                    .await
+                    .map_err(|e| CoreError::Http(e.to_string()))?;
+                if resp.status().as_u16() >= 400 {
+                    return Err(CoreError::HttpStatus {
+                        status: resp.status().as_u16(),
+                        url: target.to_string(),
+                    });
+                }
+                let mut buf = Vec::new();
+                while let Some(chunk) = resp
+                    .chunk()
+                    .await
+                    .map_err(|e| CoreError::Http(e.to_string()))?
+                {
+                    if buf.len().saturating_add(chunk.len()) > MAX_INLINE_IMAGE_BYTES {
+                        return Err(CoreError::ResponseTooLarge {
+                            limit_bytes: MAX_INLINE_IMAGE_BYTES,
+                        });
+                    }
+                    buf.extend_from_slice(&chunk);
+                }
+                Ok(buf)
+            }
+            other => Err(CoreError::UnsupportedScheme(other.to_string())),
+        }
+    }
+
+    async fn try_load_codeforces_api(&self, url: &Url) -> Option<LoadResult> {
+        if !self.config.native_site_apis {
+            return None;
+        }
+        let route = classify_codeforces_api_route(url)?;
+        let api_url = codeforces_api_endpoint(&route)?;
+        let (resp, from_cache, revalidated, None) = self
+            .fetch_http_cached(&api_url, CachePolicy::Default)
+            .await
+            .ok()?
+        else {
+            return None;
+        };
+        if resp.status != 200 {
+            return None;
+        }
+        let body = resp.decode_text();
+        let doc = match route {
+            CodeforcesApiRoute::Contests => parse_codeforces_contests_json(url, &body)?,
+            CodeforcesApiRoute::Problemset { ref tags } => {
+                parse_codeforces_problemset_json(url, &body, tags.as_deref())?
+            }
+            CodeforcesApiRoute::Profile { ref handle } => {
+                let sub_url = codeforces_api_endpoint(&CodeforcesApiRoute::Submissions {
+                    handle: handle.clone(),
+                });
+                let sub_body = if let Some(su) = sub_url {
+                    self.fetch_http_cached(&su, CachePolicy::Default)
+                        .await
+                        .ok()
+                        .and_then(|(r, _, _, ch)| {
+                            (ch.is_none() && r.status == 200).then(|| r.decode_text())
+                        })
+                } else {
+                    None
+                };
+                parse_codeforces_profile_json(url, &body, sub_body.as_deref())?
+            }
+            CodeforcesApiRoute::Submissions { ref handle } => {
+                parse_codeforces_submissions_json(url, handle, &body)?
+            }
+        };
+        Some(LoadResult {
+            document: doc,
+            status: 200,
+            from_cache,
+            revalidated,
+            challenge: None,
+        })
     }
 
     /// Stops any warm background Chromium CDP process cleanly.
@@ -529,11 +702,14 @@ impl HttpClient {
             cache.invalidate(&solved.final_url);
         }
 
-        let document = parse_html_with_options(
+        let mut document = parse_html_with_options(
             &solved.html,
             Some(&solved.final_url),
             self.active_parse_options(),
         );
+        if self.images_enabled() {
+            let _ = self.fetch_document_images(&mut document).await;
+        }
         let summary = format!(
             "Verified via {} ({imported} cookie(s) imported)",
             solved.engine_label
@@ -704,6 +880,10 @@ impl HttpClient {
         url: &Url,
         policy: CachePolicy,
     ) -> Result<LoadResult, CoreError> {
+        if let Some(cf_res) = self.try_load_codeforces_api(url).await {
+            return Ok(cf_res);
+        }
+
         let (response, from_cache, revalidated, challenge) =
             self.fetch_with_policy(url, policy).await?;
         let status = response.status;
@@ -728,7 +908,10 @@ impl HttpClient {
         }
 
         let final_url = response.final_url.clone();
-        let document = response.into_document_with_options(self.active_parse_options())?;
+        let mut document = response.into_document_with_options(self.active_parse_options())?;
+        if self.images_enabled() {
+            let _ = self.fetch_document_images(&mut document).await;
+        }
 
         // If this is a GitHub blob URL and the HTML lacked embedded code lines (e.g., JS-only shell),
         // transparently fall back to `raw.githubusercontent.com` for crisp source viewing.

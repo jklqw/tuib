@@ -112,6 +112,18 @@ pub struct Cli {
     #[arg(long)]
     pub no_bidi: bool,
 
+    /// Fetch and render inline terminal images (`<img>`) inside the viewport
+    #[arg(long)]
+    pub images: bool,
+
+    /// Preferred inline image graphics protocol: auto, halfblock, kitty, or sixel
+    #[arg(long, value_name = "PROTO")]
+    pub image_protocol: Option<String>,
+
+    /// Disable native site API fast-paths (e.g. Codeforces JSON API)
+    #[arg(long)]
+    pub no_native_apis: bool,
+
     /// Disable the in-memory LRU HTTP response cache
     #[arg(long)]
     pub no_cache: bool,

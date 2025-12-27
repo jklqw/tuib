@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 encoding_rs.workspace = true
+image.workspace = true
 reqwest.workspace = true
 scraper.workspace = true
 serde.workspace = true

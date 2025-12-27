@@ -2,7 +2,10 @@ use browser_core::{Block as DocBlock, Document, FormControlKind, FormField, Inli
 use ratatui::style::{Modifier, Style};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use crate::{bidi::apply_bidi_to_layout, syntax::highlight_code_line, theme::Theme};
+use crate::{
+    bidi::apply_bidi_to_layout, image_render::render_image_half_blocks,
+    syntax::highlight_code_line, theme::Theme,
+};
 
 /// A styled text fragment on a laid-out virtual terminal row.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -535,6 +538,33 @@ impl<'t> LayoutBuilder<'t> {
                     style: Style::default().fg(self.theme.border),
                 };
                 self.wrap_pieces(&styled, bar, bar);
+                self.push_blank_line();
+            }
+            DocBlock::Image { url, alt, pixels } => {
+                if let Some(px) = pixels {
+                    let img_lines = render_image_half_blocks(px, alt, self.width, self.theme);
+                    self.lines.extend(img_lines);
+                } else {
+                    let label = if alt.is_empty() {
+                        "image"
+                    } else {
+                        alt.as_str()
+                    };
+                    let mut vline = VirtualLine::empty();
+                    vline.push_span(VirtualSpan::new(
+                        format!("  [img: {label}] "),
+                        Style::default()
+                            .fg(self.theme.accent)
+                            .add_modifier(Modifier::ITALIC),
+                        None,
+                    ));
+                    vline.push_span(VirtualSpan::new(
+                        format!("({url} — press I to load images)"),
+                        Style::default().fg(self.theme.muted),
+                        None,
+                    ));
+                    self.lines.push(vline);
+                }
                 self.push_blank_line();
             }
             DocBlock::MathBlock { rendered, .. } => {

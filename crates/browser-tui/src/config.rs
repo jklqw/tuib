@@ -34,6 +34,7 @@ pub enum BindableAction {
     OpenCommandPalette,
     YankCodeBlock,
     VisualSelect,
+    ToggleImages,
 }
 
 impl BindableAction {
@@ -59,6 +60,7 @@ impl BindableAction {
             BindableAction::OpenCommandPalette => "Open Vim-style command palette",
             BindableAction::YankCodeBlock => "Yank nearest code or math block",
             BindableAction::VisualSelect => "Enter Visual line-selection yank mode",
+            BindableAction::ToggleImages => "Toggle inline terminal images",
         }
     }
 }
@@ -102,6 +104,7 @@ pub struct KeybindingsConfig {
     pub command_palette: Option<String>,
     pub yank_code: Option<String>,
     pub visual_select: Option<String>,
+    pub toggle_images: Option<String>,
 }
 
 /// Top-level TOML configuration loaded from `$XDG_CONFIG_HOME/tui-browser/config.toml`
@@ -152,6 +155,12 @@ pub struct AppConfig {
     pub blocked_selectors: Vec<String>,
     /// Enable Arabic/Persian contextual glyph shaping and visual BiDi/RTL reordering.
     pub bidi_shaping: bool,
+    /// Fetch and render inline terminal images (`<img>`) automatically.
+    pub images_enabled: bool,
+    /// Preferred terminal image graphics protocol (`"auto"`, `"halfblock"`, `"kitty"`, `"sixel"`).
+    pub image_protocol: String,
+    /// Use native JSON APIs for supported sites (e.g. Codeforces contests/problemset/profile).
+    pub native_site_apis: bool,
     /// Custom address-bar `!bang` aliases (e.g. `so = "https://stackoverflow.com/search?q={query}"`).
     pub bangs: HashMap<String, String>,
     pub theme: ThemeConfig,
@@ -188,6 +197,9 @@ impl Default for AppConfig {
             blocked_domains: Vec::new(),
             blocked_selectors: Vec::new(),
             bidi_shaping: true,
+            images_enabled: false,
+            image_protocol: "auto".to_string(),
+            native_site_apis: true,
             bangs: HashMap::new(),
             theme: ThemeConfig {
                 preset: Some("default".to_string()),
@@ -437,6 +449,11 @@ impl AppConfig {
                 "visual_select",
                 self.keybindings.visual_select.as_deref(),
                 BindableAction::VisualSelect,
+            ),
+            (
+                "toggle_images",
+                self.keybindings.toggle_images.as_deref(),
+                BindableAction::ToggleImages,
             ),
         ];
 

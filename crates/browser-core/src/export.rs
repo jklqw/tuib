@@ -91,6 +91,9 @@ pub fn to_markdown(doc: &Document) -> String {
                 };
                 out.push_str(&format!("$$\n{body}\n$$\n\n"));
             }
+            Block::Image { url, alt, .. } => {
+                out.push_str(&format!("![{alt}]({url})\n\n"));
+            }
             Block::Table { headers, rows } => {
                 let col_count = rows
                     .iter()
@@ -219,6 +222,14 @@ pub fn to_plain_text(doc: &Document) -> String {
                     out.push('\n');
                 }
                 out.push('\n');
+            }
+            Block::Image { url, alt, .. } => {
+                let label = if alt.is_empty() {
+                    "image"
+                } else {
+                    alt.as_str()
+                };
+                out.push_str(&format!("[img: {label}] ({url})\n\n"));
             }
             Block::Table { headers, rows } => {
                 if !headers.is_empty() {

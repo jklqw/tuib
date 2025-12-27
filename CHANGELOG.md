@@ -2,6 +2,13 @@
 
 All notable milestones of `tui-browser`, organized by incremental development phase.
 
+## [1.7.0] — Phase 14: Terminal Inline Images & Native Site Views (Codeforces API, arXiv, Wikipedia)
+- **Terminal Inline Images (`browser-core::media` + `browser-widgets::image_render`):** Opt-in PNG/JPEG/GIF/WebP decoding (via pure-Rust `image` crate), automatic terminal protocol detection (`auto`, `halfblock`, `kitty`, `sixel`), Kitty APC & Sixel DCS encoders, and Ratatui-native truecolor Unicode half-block (`▀`) rendering inside `DocumentLayout` so images scroll and clip cleanly beneath borders and modals. Toggle live with `I` or `:images`, switch protocols with `:image-proto <auto|halfblock|kitty|sixel>`, or start with `--images`.
+- **Site-Specific Native Views (`browser-core::sites`):**
+  - **Codeforces JSON API:** Native fast-path for `codeforces.com/contests`, `/problemset` (with `?tags=...`), `/profile/<handle>`, and `/submissions/<handle>` via `codeforces.com/api/*` (bypassing frontend bloat and interstitials, disable via `--no-native-apis`).
+  - **arXiv Paper View:** Clean abstract layout for `arxiv.org/abs/<id>` with rendered MathJax/LaTeX equations, author/subject metadata table, and one-click `⬇ Download PDF`, `HTML Version`, and `TeX Source` action links.
+  - **Wikipedia Polish:** Automatically strips `.mw-editsection`, `.mw-jump-link`, `.navbox`, `.catlinks`, and Vector toolbar chrome while preserving articles, infoboxes, and MathML equations.
+
 ## [1.6.0] — Phase 13: Syntax Highlighting, GitHub Diffs/Releases & BiDi/RTL Text Shaping
 - **Zero-Dependency Syntax Highlighting (`browser-widgets::syntax`):** Tokenizes and highlights `Block::CodeBlock` and GitHub blob views using role-based `Theme` colors across Rust, C/C++, Python, JS/TS, Bash, TOML, JSON, SQL, Verilog/SystemVerilog, and unified Diffs (`+` green, `-` red, `@@` cyan), while preserving muted line-number gutters (`12 | ...`).
 - **GitHub Diffs & Releases View (`browser-core::github` + `http.rs`):** Added native routes for `/commit/<sha>`, `/pull/<num>/files` (with automatic `.diff` fallback when JS omits inline rows), and `/releases` / `/releases/tag/<tag>` listing release notes and downloadable assets ready for streaming download (`D`).

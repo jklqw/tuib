@@ -12,10 +12,12 @@ pub mod github;
 pub mod html;
 pub mod http;
 pub mod math;
+pub mod media;
 pub mod navigation;
 pub mod reader;
 pub mod sanitize;
 pub mod session;
+pub mod sites;
 pub mod storage;
 
 pub use blocker::{
@@ -64,6 +66,11 @@ pub use math::{
     MathSegment, extract_mathml_tex, format_subscript, format_superscript, render_mathml,
     render_tex_display, render_tex_inline, split_math_segments,
 };
+pub use media::{
+    DEFAULT_IMAGE_MAX_HEIGHT, DEFAULT_IMAGE_MAX_WIDTH, ImagePixels, ImageProtocol,
+    MAX_INLINE_IMAGE_BYTES, MAX_INLINE_IMAGES_PER_PAGE, decode_image_bytes,
+    detect_terminal_image_protocol, encode_kitty_rgb, encode_sixel_rgb,
+};
 pub use navigation::{
     DEFAULT_SEARCH_ENGINE_TEMPLATE, History, HistoryEntry, builtin_bang_descriptions,
     is_same_document_url, resolve_address_input, resolve_address_input_with_bangs,
@@ -71,6 +78,11 @@ pub use navigation::{
 pub use reader::extract_reader_document;
 pub use sanitize::{sanitize_inline_text, sanitize_terminal_text};
 pub use session::{SavedTab, SessionSnapshot};
+pub use sites::{
+    CodeforcesApiRoute, classify_codeforces_api_route, codeforces_api_endpoint,
+    is_wikipedia_chrome_class, parse_codeforces_contests_json, parse_codeforces_problemset_json,
+    parse_codeforces_profile_json, parse_codeforces_submissions_json, try_parse_site_specific_html,
+};
 pub use storage::{
     Bookmark, BookmarkStore, DEFAULT_MAX_HISTORY_ENTRIES, GlobalHistoryEntry, GlobalHistoryStore,
     fuzzy_score, fuzzy_score_pair,

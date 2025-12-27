@@ -2,8 +2,9 @@ use std::collections::HashMap;
 
 use browser_core::{
     Block as DocBlock, BookmarkStore, CachePolicy, ChallengeInfo, Document, ExportFormat,
-    FormControlKind, FormSubmission, GlobalHistoryStore, SessionSnapshot, build_submission,
-    is_same_document_url, resolve_address_input_with_bangs, select_radio, toggle_checkbox,
+    FormControlKind, FormSubmission, GlobalHistoryStore, ImageProtocol, SessionSnapshot,
+    build_submission, is_same_document_url, resolve_address_input_with_bangs, select_radio,
+    toggle_checkbox,
 };
 use browser_widgets::{
     AddressBar, AddressBarHit, DocumentView, HelpModal, HintMatch, LinkHint, OutlinePane,
@@ -291,6 +292,14 @@ pub enum Command {
     ToggleHttpsOnly,
     ToggleBlocker,
     ShowPrivacyStatus,
+    ToggleImages,
+    SetImageProtocol(ImageProtocol),
+    ToggleImages {
+        tab_id: u64,
+        request_id: u64,
+        document: Box<Document>,
+    },
+    SetImageProtocol(ImageProtocol),
 }
 
 #[derive(Debug)]
@@ -1349,6 +1358,7 @@ fn action_to_message(action: BindableAction) -> Message {
         BindableAction::OpenCommandPalette => Message::OpenCommandPalette,
         BindableAction::YankCodeBlock => Message::YankNearestCodeBlock,
         BindableAction::VisualSelect => Message::EnterVisualSelect,
+        BindableAction::ToggleImages => Message::ToggleImages,
     }
 }
 
@@ -1502,6 +1512,7 @@ fn map_document_key(state: &AppState, key: KeyEvent) -> Message {
         }
         KeyCode::Char('0') => Message::ScrollHorizontalReset,
         KeyCode::Char('i') => Message::FocusNextField,
+        KeyCode::Char('I') => Message::ToggleImages,
         KeyCode::Tab if key.modifiers.contains(KeyModifiers::SHIFT) => Message::FocusPrevLink,
         KeyCode::Tab => Message::FocusNextLink,
         KeyCode::BackTab => Message::FocusPrevLink,
@@ -2623,6 +2634,18 @@ pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
         Message::ToggleHttpsOnly => Some(Command::ToggleHttpsOnly),
         Message::ToggleBlocker => Some(Command::ToggleBlocker),
         Message::ShowPrivacyStatus => Some(Command::ShowPrivacyStatus),
+        Message::ToggleImages => {
+            let tab = state.tabs.active_mut();
+            let tab_id = tab.id;
+            let request_id = tab.active_request_id;
+            let document = Box::new(tab.document.clone());
+            Some(Command::ToggleImages {
+                tab_id,
+                request_id,
+                document,
+            })
+        }
+        Message::SetImageProtocol(proto) => Some(Command::SetImageProtocol(proto)),
         Message::OpenVerifyModal => {
             if state
                 .tabs
@@ -3379,6 +3402,8 @@ fn execute_palette_command(state: &mut AppState, raw: &str) -> Option<Command> {
         PaletteAction::ToggleHttpsOnly => update(state, Message::ToggleHttpsOnly),
         PaletteAction::ToggleBlocker => update(state, Message::ToggleBlocker),
         PaletteAction::ToggleBidi => update(state, Message::ToggleBidiShaping),
+        PaletteAction::ToggleImages => update(state, Message::ToggleImages),
+        PaletteAction::SetImageProtocol(proto) => update(state, Message::SetImageProtocol(proto)),
         PaletteAction::ShowPrivacyStatus => update(state, Message::ShowPrivacyStatus),
         PaletteAction::OpenVerify => update(state, Message::OpenVerifyModal),
         PaletteAction::Export(ExportFormat::Markdown) => update(state, Message::ExportMarkdown),

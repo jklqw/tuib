@@ -1,4 +1,4 @@
-use browser_core::ExportFormat;
+use browser_core::{ExportFormat, ImageProtocol};
 use browser_widgets::ThemePreset;
 
 /// Canonical command names offered for Tab completion and status-bar hints.
@@ -20,6 +20,8 @@ pub const PALETTE_COMMANDS: &[&str] = &[
     "help",
     "history",
     "https-only",
+    "image-proto",
+    "images",
     "newtab",
     "open",
     "outline",
@@ -44,6 +46,8 @@ pub enum PaletteAction {
     ToggleHttpsOnly,
     ToggleBlocker,
     ToggleBidi,
+    ToggleImages,
+    SetImageProtocol(ImageProtocol),
     ShowPrivacyStatus,
     OpenVerify,
     Export(ExportFormat),
@@ -124,6 +128,14 @@ pub fn parse_command(raw: &str) -> Result<PaletteAction, String> {
         "https-only" | "https" => Ok(PaletteAction::ToggleHttpsOnly),
         "blocker" | "adblock" | "shield" => Ok(PaletteAction::ToggleBlocker),
         "bidi" | "rtl" => Ok(PaletteAction::ToggleBidi),
+        "img" | "images" => Ok(PaletteAction::ToggleImages),
+        "image-proto" | "img-proto" => {
+            if let Some(proto) = ImageProtocol::from_name(rest) {
+                Ok(PaletteAction::SetImageProtocol(proto))
+            } else {
+                Err("Usage: :image-proto <auto|halfblock|kitty|sixel>".to_string())
+            }
+        }
         "privacy" | "proxy" => Ok(PaletteAction::ShowPrivacyStatus),
         "verify" => Ok(PaletteAction::OpenVerify),
         "export" | "save" => match rest.to_ascii_lowercase().as_str() {

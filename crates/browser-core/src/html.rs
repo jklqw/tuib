@@ -14,6 +14,7 @@ use crate::{
     },
     reader::is_reader_clutter_element,
     sanitize::{sanitize_inline_text, sanitize_terminal_text},
+    sites::{is_wikipedia_chrome_class, try_parse_site_specific_html},
 };
 
 pub const DEFAULT_MAX_DOM_DEPTH: usize = 128;
@@ -53,9 +54,13 @@ pub fn parse_html_with_options(
 ) -> Document {
     if !options.reader_pruning
         && let Some(url) = page_url
-        && let Some(gh_doc) = try_parse_github_html(html, url)
     {
-        return gh_doc;
+        if let Some(gh_doc) = try_parse_github_html(html, url) {
+            return gh_doc;
+        }
+        if let Some(site_doc) = try_parse_site_specific_html(html, url) {
+            return site_doc;
+        }
     }
 
     let dom = Html::parse_document(html);
@@ -826,12 +831,44 @@ impl DomWalker {
                 }
             }
             "img" => {
-                if let Some(alt) = el.value().attr("alt").or_else(|| el.value().attr("title")) {
-                    let alt = collapse_inline_whitespace(&sanitize_inline_text(alt));
-                    if !alt.is_empty() {
-                        self.inline
-                            .push_token(&format!("[img: {alt}]"), ctx.style, ctx.link_id);
+                let alt = el
+                    .value()
+                    .attr("alt")
+                    .or_else(|| el.value().attr("title"))
+                    .map(|a| collapse_inline_whitespace(&sanitize_inline_text(a)))
+                    .unwrap_or_default();
+                let resolved_src = el
+                    .value()
+                    .attr("src")
+                    .or_else(|| el.value().attr("data-src"))
+                    .and_then(|s| self.resolve_href(s))
+                    .filter(|u| matches!(u.scheme(), "http" | "https" | "file"));
+                let is_tiny = el
+                    .value()
+                    .attr("width")
+                    .and_then(|w| w.trim().parse::<u32>().ok())
+                    .is_some_and(|w| w <= 2)
+                    || el
+                        .value()
+                        .attr("height")
+                        .and_then(|h| h.trim().parse::<u32>().ok())
+                        .is_some_and(|h| h <= 2);
+
+                if ctx.link_id.is_none()
+                    && !is_tiny
+                    && let Some(img_url) = resolved_src
+                {
+                    self.flush_paragraph();
+                    if !self.at_block_limit() {
+                        self.blocks.push(Block::Image {
+                            url: img_url,
+                            alt,
+                            pixels: None,
+                        });
                     }
+                } else if !alt.is_empty() {
+                    self.inline
+                        .push_token(&format!("[img: {alt}]"), ctx.style, ctx.link_id);
                 }
             }
             _ => {
@@ -1716,7 +1753,8 @@ pub(crate) fn should_skip_element(el: ElementRef<'_>) -> bool {
                 | "katex-html"
                 | "mathjax_preview"
                 | "mjx_assistive_mathml_hide"
-        ) {
+        ) || is_wikipedia_chrome_class(&lower)
+        {
             return true;
         }
     }
@@ -1773,6 +1811,7 @@ fn collect_link_text_from_block<'a>(block: &'a Block, link_id: usize, out: &mut 
         }
         Block::CodeBlock { .. }
         | Block::MathBlock { .. }
+        | Block::Image { .. }
         | Block::FormControl { .. }
         | Block::Rule => {}
     }

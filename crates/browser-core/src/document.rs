@@ -5,6 +5,7 @@ use crate::{
     challenge::ChallengeInfo,
     error::CoreError,
     forms::{Form, FormControlKind, FormField, FormMethod},
+    media::ImagePixels,
     reader::extract_reader_document,
     sanitize::sanitize_terminal_text,
     storage::{Bookmark, GlobalHistoryEntry},
@@ -108,6 +109,12 @@ pub enum Block {
     MathBlock {
         raw: String,
         rendered: String,
+    },
+    /// Inline or block image (rendered as `[img: alt]` placeholder or decoded RGB pixels).
+    Image {
+        url: Url,
+        alt: String,
+        pixels: Option<ImagePixels>,
     },
     Table {
         headers: Vec<Vec<InlineSpan>>,
@@ -226,7 +233,7 @@ impl Document {
                     fragment: Some("top".to_string()),
                 },
                 Block::Paragraph(vec![
-                    InlineSpan::bold("v1.6.0 ready: "),
+                    InlineSpan::bold("v1.7.0 ready: "),
                     InlineSpan::plain("Command Palette ("),
                     InlineSpan::code(":"),
                     InlineSpan::plain("), address-bar bangs ("),
@@ -243,7 +250,11 @@ impl Document {
                     InlineSpan::code("gV"),
                     InlineSpan::plain("), privacy shield & proxy ("),
                     InlineSpan::code(":privacy"),
-                    InlineSpan::plain("), syntax highlighting, GitHub diffs/releases, BiDi/RTL shaping, and MathJax ("),
+                    InlineSpan::plain("), inline images ("),
+                    InlineSpan::code("I"),
+                    InlineSpan::plain(
+                        "), native Codeforces API / arXiv / Wikipedia views, syntax highlighting, BiDi/RTL, and MathJax (",
+                    ),
                     InlineSpan::math("∑ᵢ₌₁ⁿ i = n(n+1)/2"),
                     InlineSpan::plain(")."),
                 ]),
@@ -844,6 +855,18 @@ impl Document {
                 }
                 Block::MathBlock { rendered, .. } => {
                     out.push_str(&format!("  [{idx}] MATH: {rendered}\n"));
+                }
+                Block::Image { url, alt, pixels } => {
+                    let label = if alt.is_empty() {
+                        "image"
+                    } else {
+                        alt.as_str()
+                    };
+                    let dims = pixels
+                        .as_ref()
+                        .map(|p| format!(" [{}x{}]", p.width, p.height))
+                        .unwrap_or_default();
+                    out.push_str(&format!("  [{idx}] IMG: [img: {label}]{dims} ({url})\n"));
                 }
                 Block::Table { headers, rows } => {
                     out.push_str(&format!(

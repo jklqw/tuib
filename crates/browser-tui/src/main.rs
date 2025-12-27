@@ -12,7 +12,7 @@ use std::{collections::HashMap, io, path::PathBuf, process::ExitCode, time::Dura
 
 use browser_core::{
     BookmarkStore, CacheConfig, CdpConfig, Document, ExportFormat, GlobalHistoryStore, HttpClient,
-    HttpConfig, PrivacyConfig, SessionSnapshot, export_document, normalize_target,
+    HttpConfig, ImageProtocol, PrivacyConfig, SessionSnapshot, export_document, normalize_target,
     parse_verification_input, sanitize_filename, unique_output_path, write_export_file,
 };
 use browser_widgets::{DocumentLayout, Theme, ThemePreset, ToastLevel};
@@ -128,6 +128,20 @@ async fn main() -> ExitCode {
         solver_url: cli.solver_url.clone().or(cfg.challenge_solver_url.clone()),
     };
 
+    let proto_raw = cli
+        .image_protocol
+        .as_deref()
+        .unwrap_or(&cfg.image_protocol);
+    let image_protocol = match ImageProtocol::from_name(proto_raw) {
+        Some(p) => p,
+        None => {
+            startup_warnings.push(format!(
+                "Unknown image protocol '{proto_raw}'; falling back to 'auto'"
+            ));
+            ImageProtocol::Auto
+        }
+    };
+
     let http_config = HttpConfig {
         user_agent: cfg.user_agent,
         request_timeout: Duration::from_secs(timeout_secs),
@@ -137,6 +151,9 @@ async fn main() -> ExitCode {
         cdp: cdp_config,
         proxy,
         privacy,
+        images_enabled: cli.images || cfg.images_enabled,
+        image_protocol,
+        native_site_apis: !cli.no_native_apis && cfg.native_site_apis,
         ..Default::default()
     };
 
@@ -723,6 +740,47 @@ fn spawn_command(
                 if p.strip_referer { "ON" } else { "OFF" },
             );
             let _ = tx.send(Event::App(AppEvent::StatusNote(msg)));
+        }
+        Command::ToggleImages {
+            tab_id,
+            request_id,
+            mut document,
+        } => {
+            let enabled = client.toggle_images();
+            let proto = client.image_protocol().resolve();
+            if enabled {
+                let client = client.clone();
+                tokio::spawn(async move {
+                    let count = client.fetch_document_images(&mut document).await;
+                    if count > 0 {
+                        let _ = tx.send(Event::App(AppEvent::PageLoaded {
+                            tab_id,
+                            request_id,
+                            document,
+                            from_cache: true,
+                            revalidated: false,
+                            challenge: None,
+                        }));
+                    }
+                    let _ = tx.send(Event::App(AppEvent::StatusNote(format!(
+                        "Inline images: ON ({}, loaded {count} image(s))",
+                        proto.name()
+                    ))));
+                });
+            } else {
+                let _ = tx.send(Event::App(AppEvent::StatusNote(
+                    "Inline images: OFF".to_string(),
+                )));
+            }
+        }
+        Command::SetImageProtocol(proto) => {
+            client.set_image_protocol(proto);
+            let resolved = proto.resolve();
+            let _ = tx.send(Event::App(AppEvent::StatusNote(format!(
+                "Image protocol set to '{}' (resolved: {})",
+                proto.name(),
+                resolved.name()
+            ))));
         }
         Command::ApplyVerification {
             tab_id,

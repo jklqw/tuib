@@ -73,7 +73,7 @@ fn help_sections() -> &'static [(&'static str, &'static [(&'static str, &'static
                 ),
                 (
                     ":",
-                    "Command Palette (:open, :cdp, :https-only, :blocker, :bidi, :privacy, :theme)",
+                    "Command Palette (:open, :cdp, :images, :image-proto, :https-only, :blocker, :bidi)",
                 ),
                 (
                     "H / L (Alt+Left / Right)",
@@ -129,6 +129,7 @@ fn help_sections() -> &'static [(&'static str, &'static [(&'static str, &'static
                     "B / gh (Ctrl+h)",
                     "Open fuzzy-filter Bookmarks / Global History modal",
                 ),
+                ("I", "Toggle inline terminal images & load page images"),
                 ("T", "Cycle color theme preset (default / dark / light)"),
                 (
                     "gV / V",

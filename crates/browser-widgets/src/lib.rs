@@ -3,6 +3,7 @@ pub mod bidi;
 pub mod document_view;
 pub mod help_modal;
 pub mod hints;
+pub mod image_render;
 pub mod layout;
 pub mod outline_pane;
 pub mod picker_modal;
@@ -19,6 +20,7 @@ pub use bidi::{apply_bidi_to_layout, contains_rtl, is_rtl_dominant, shape_arabic
 pub use document_view::DocumentView;
 pub use help_modal::HelpModal;
 pub use hints::{HINT_ALPHABET, HintMatch, LinkHint, generate_visible_hints, match_hints};
+pub use image_render::render_image_half_blocks;
 pub use layout::{
     AnchorRow, DocumentLayout, FormControlRow, HeadingRow, LayoutCache, LinkSpan, VirtualLine,
     VirtualSpan, YankBlockRow,
