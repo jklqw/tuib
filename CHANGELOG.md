@@ -2,6 +2,9 @@
 
 All notable milestones of `tui-browser`, organized by incremental development phase.
 
+## [1.2.4] — Final Rustfmt Diff in `math.rs`
+- Wrapped the two `segs.iter().any(...)` closures in `crates/browser-core/src/math.rs` to match `rustfmt` cleanly.
+
 ## [1.2.3] — Complete Rustfmt CI Compliance
 - Resolved all remaining `cargo fmt --all -- --check` diffs in `challenge.rs`, `document.rs`, `github.rs`, `html.rs`, `http.rs`, and `math.rs`.
 

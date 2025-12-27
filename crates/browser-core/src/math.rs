@@ -1264,10 +1264,12 @@ mod tests {
 
         use MathSegment::{Display, Inline};
         let has_inline = |segs: &[MathSegment], want: &str| {
-            segs.iter().any(|s| matches!(s, Inline { rendered, .. } if rendered == want))
+            segs.iter()
+                .any(|s| matches!(s, Inline { rendered, .. } if rendered == want))
         };
         let has_display = |segs: &[MathSegment], want: &str| {
-            segs.iter().any(|s| matches!(s, Display { rendered, .. } if rendered == want))
+            segs.iter()
+                .any(|s| matches!(s, Display { rendered, .. } if rendered == want))
         };
 
         let mixed = split_math_segments(
