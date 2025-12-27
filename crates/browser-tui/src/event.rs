@@ -1,14 +1,22 @@
 use std::time::Duration;
 
+use browser_core::Document;
 use crossterm::event::{Event as CrosstermEvent, EventStream, KeyEvent, KeyEventKind};
 use futures::StreamExt;
 use tokio::{sync::mpsc, task::JoinHandle};
 
-/// Background application events (Phase 1+ network/parser completions plug in here).
-#[allow(dead_code)]
+/// Background application events delivered from async workers back to the TEA loop.
 #[derive(Debug)]
 pub enum AppEvent {
-    StatusNote(String),
+    PageLoaded {
+        request_id: u64,
+        document: Box<Document>,
+    },
+    LoadFailed {
+        request_id: u64,
+        target: String,
+        error: String,
+    },
 }
 
 #[derive(Debug)]
@@ -67,7 +75,6 @@ impl EventLoop {
     }
 
     /// Sender handle for spawning non-blocking background workers.
-    #[allow(dead_code)]
     pub fn sender(&self) -> mpsc::UnboundedSender<Event> {
         self.tx.clone()
     }

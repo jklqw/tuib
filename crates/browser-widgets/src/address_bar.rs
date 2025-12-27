@@ -40,9 +40,14 @@ impl Widget for AddressBar<'_> {
             Style::default().fg(Color::DarkGray)
         };
 
-        let prefix = if self.loading { "[...] " } else { "URL: " };
+        let (prefix, prefix_style) = if self.loading {
+            ("[LOADING] ", Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD))
+        } else {
+            ("URL: ", Style::default().fg(Color::DarkGray))
+        };
+
         let line = Line::from(vec![
-            Span::styled(prefix, Style::default().fg(Color::DarkGray)),
+            Span::styled(prefix, prefix_style),
             Span::styled(
                 self.address,
                 Style::default()

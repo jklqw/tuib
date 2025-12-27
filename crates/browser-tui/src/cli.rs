@@ -7,6 +7,18 @@ pub struct Cli {
     /// Initial URL or local HTML file to open
     pub target: Option<String>,
 
+    /// Headless debug mode: fetch and print parsed Document IR to stdout, then exit
+    #[arg(long)]
+    pub dump: bool,
+
+    /// HTTP request timeout in seconds
+    #[arg(long, default_value_t = 20)]
+    pub timeout_secs: u64,
+
+    /// Maximum allowed response size in bytes (default: 5 MiB)
+    #[arg(long, default_value_t = 5 * 1024 * 1024)]
+    pub max_bytes: usize,
+
     /// Path to the structured log file (defaults to XDG cache directory)
     #[arg(long)]
     pub log_file: Option<PathBuf>,

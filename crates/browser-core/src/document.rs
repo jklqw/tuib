@@ -1,7 +1,7 @@
 use std::path::Path;
 use url::Url;
 
-use crate::error::CoreError;
+use crate::{error::CoreError, sanitize::sanitize_terminal_text};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SpanStyle {
@@ -54,6 +54,7 @@ pub enum Block {
     Heading {
         level: u8,
         spans: Vec<InlineSpan>,
+        fragment: Option<String>,
     },
     Paragraph(Vec<InlineSpan>),
     List {
@@ -64,6 +65,10 @@ pub enum Block {
     CodeBlock {
         lang: Option<String>,
         content: String,
+    },
+    Table {
+        headers: Vec<Vec<InlineSpan>>,
+        rows: Vec<Vec<Vec<InlineSpan>>>,
     },
     Rule,
 }
@@ -84,12 +89,19 @@ pub struct Heading {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Anchor {
+    pub id: String,
+    pub block_index: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Document {
     pub url: Option<Url>,
     pub title: String,
     pub blocks: Vec<Block>,
     pub links: Vec<Link>,
     pub headings: Vec<Heading>,
+    pub anchors: Vec<Anchor>,
 }
 
 impl Document {
@@ -101,16 +113,44 @@ impl Document {
                 Block::Heading {
                     level: 1,
                     spans: vec![InlineSpan::plain("Lightweight TUI Browser")],
+                    fragment: Some("top".to_string()),
                 },
                 Block::Paragraph(vec![
-                    InlineSpan::plain("Phase 0 shell is running with a "),
-                    InlineSpan::bold("three-crate Basalt-inspired workspace"),
-                    InlineSpan::plain(" and an async Elm-style (TEA) event loop."),
+                    InlineSpan::plain("Phase 1 is active: "),
+                    InlineSpan::bold("async HTTP/file fetching"),
+                    InlineSpan::plain(" and "),
+                    InlineSpan::bold("HTML5-to-IR parsing"),
+                    InlineSpan::plain(" inside "),
+                    InlineSpan::code("browser-core"),
+                    InlineSpan::plain("."),
                 ]),
                 Block::Rule,
                 Block::Heading {
                     level: 2,
-                    spans: vec![InlineSpan::plain("Active Controls")],
+                    spans: vec![InlineSpan::plain("Quick Start")],
+                    fragment: Some("quick-start".to_string()),
+                },
+                Block::List {
+                    ordered: false,
+                    items: vec![
+                        vec![
+                            InlineSpan::code("tui-browser https://example.com"),
+                            InlineSpan::plain(" — fetch and render a live web page"),
+                        ],
+                        vec![
+                            InlineSpan::code("tui-browser ./page.html"),
+                            InlineSpan::plain(" — open a local HTML file"),
+                        ],
+                        vec![
+                            InlineSpan::code("tui-browser --dump <target>"),
+                            InlineSpan::plain(" — inspect parsed Document IR headlessly"),
+                        ],
+                    ],
+                },
+                Block::Heading {
+                    level: 2,
+                    spans: vec![InlineSpan::plain("Controls")],
+                    fragment: Some("controls".to_string()),
                 },
                 Block::List {
                     ordered: false,
@@ -128,19 +168,18 @@ impl Document {
                             InlineSpan::plain(" — jump to top / bottom"),
                         ],
                         vec![
+                            InlineSpan::code("r"),
+                            InlineSpan::plain(" — reload current page"),
+                        ],
+                        vec![
                             InlineSpan::code("q / Ctrl+c"),
                             InlineSpan::plain(" — quit cleanly"),
                         ],
                     ],
                 },
                 Block::Quote(vec![InlineSpan::plain(
-                    "Next milestone (Phase 1): HTTP fetching and HTML5-to-IR parsing inside browser-core.",
+                    "Next milestone (Phase 2): custom width-aware virtual-line layout engine with link spans and heading offsets.",
                 )]),
-                Block::CodeBlock {
-                    lang: Some("text".to_string()),
-                    content: "browser-core (domain) -> browser-widgets (ratatui) -> browser-tui (TEA shell)"
-                        .to_string(),
-                },
             ],
             links: Vec::new(),
             headings: vec![
@@ -148,16 +187,230 @@ impl Document {
                     level: 1,
                     text: "Lightweight TUI Browser".to_string(),
                     block_index: 0,
-                    fragment: None,
+                    fragment: Some("top".to_string()),
                 },
                 Heading {
                     level: 2,
-                    text: "Active Controls".to_string(),
+                    text: "Quick Start".to_string(),
                     block_index: 3,
-                    fragment: None,
+                    fragment: Some("quick-start".to_string()),
+                },
+                Heading {
+                    level: 2,
+                    text: "Controls".to_string(),
+                    block_index: 5,
+                    fragment: Some("controls".to_string()),
+                },
+            ],
+            anchors: vec![
+                Anchor {
+                    id: "top".to_string(),
+                    block_index: 0,
+                },
+                Anchor {
+                    id: "quick-start".to_string(),
+                    block_index: 3,
+                },
+                Anchor {
+                    id: "controls".to_string(),
+                    block_index: 5,
                 },
             ],
         }
+    }
+
+    pub fn from_plain_text(url: Option<Url>, content: &str) -> Self {
+        let title = fallback_title(url.as_ref(), "Plain Text");
+        let sanitized = sanitize_terminal_text(content);
+        Self {
+            url,
+            title,
+            blocks: vec![Block::CodeBlock {
+                lang: Some("text".to_string()),
+                content: sanitized,
+            }],
+            links: Vec::new(),
+            headings: Vec::new(),
+            anchors: Vec::new(),
+        }
+    }
+
+    pub fn from_code(url: Option<Url>, lang: &str, content: &str) -> Self {
+        let title = fallback_title(url.as_ref(), lang);
+        let sanitized = sanitize_terminal_text(content);
+        Self {
+            url,
+            title,
+            blocks: vec![Block::CodeBlock {
+                lang: Some(lang.to_string()),
+                content: sanitized,
+            }],
+            links: Vec::new(),
+            headings: Vec::new(),
+            anchors: Vec::new(),
+        }
+    }
+
+    pub fn error_page(target: &str, message: &str) -> Self {
+        let safe_target = sanitize_terminal_text(target);
+        let safe_message = sanitize_terminal_text(message);
+        Self {
+            url: Url::parse(target).ok(),
+            title: "Load Error".to_string(),
+            blocks: vec![
+                Block::Heading {
+                    level: 1,
+                    spans: vec![InlineSpan::plain("Unable to Load Page")],
+                    fragment: None,
+                },
+                Block::Paragraph(vec![
+                    InlineSpan::bold("Target: "),
+                    InlineSpan::code(safe_target),
+                ]),
+                Block::Quote(vec![InlineSpan::plain(safe_message)]),
+                Block::Paragraph(vec![InlineSpan::plain(
+                    "Press 'r' to retry or 'q' to quit.",
+                )]),
+            ],
+            links: Vec::new(),
+            headings: vec![Heading {
+                level: 1,
+                text: "Unable to Load Page".to_string(),
+                block_index: 0,
+                fragment: None,
+            }],
+            anchors: Vec::new(),
+        }
+    }
+
+    /// Produces a human-readable textual summary of the IR (used by `--dump`).
+    pub fn debug_summary(&self) -> String {
+        let mut out = String::new();
+        out.push_str(&format!("Title: {}\n", self.title));
+        out.push_str(&format!(
+            "URL: {}\n",
+            self.url.as_ref().map(Url::as_str).unwrap_or("(none)")
+        ));
+        out.push_str(&format!(
+            "Stats: {} blocks | {} headings | {} links | {} anchors\n",
+            self.blocks.len(),
+            self.headings.len(),
+            self.links.len(),
+            self.anchors.len()
+        ));
+
+        if !self.headings.is_empty() {
+            out.push_str("\n== Headings ==\n");
+            for h in &self.headings {
+                let frag = h
+                    .fragment
+                    .as_deref()
+                    .map(|f| format!(" (#{f})"))
+                    .unwrap_or_default();
+                out.push_str(&format!(
+                    "  H{} [block {}]: {}{}\n",
+                    h.level, h.block_index, h.text, frag
+                ));
+            }
+        }
+
+        out.push_str("\n== Blocks ==\n");
+        for (idx, block) in self.blocks.iter().enumerate() {
+            match block {
+                Block::Heading {
+                    level,
+                    spans,
+                    fragment,
+                } => {
+                    let frag = fragment
+                        .as_deref()
+                        .map(|f| format!(" #{f}"))
+                        .unwrap_or_default();
+                    out.push_str(&format!(
+                        "  [{idx}] H{level}{frag}: {}\n",
+                        flatten_spans(spans)
+                    ));
+                }
+                Block::Paragraph(spans) => {
+                    out.push_str(&format!("  [{idx}] P: {}\n", flatten_spans(spans)));
+                }
+                Block::List { ordered, items } => {
+                    let kind = if *ordered { "OL" } else { "UL" };
+                    out.push_str(&format!("  [{idx}] {kind} ({} items):\n", items.len()));
+                    for (i, item) in items.iter().enumerate() {
+                        let marker = if *ordered {
+                            format!("{}.", i + 1)
+                        } else {
+                            "-".to_string()
+                        };
+                        out.push_str(&format!("      {marker} {}\n", flatten_spans(item)));
+                    }
+                }
+                Block::Quote(spans) => {
+                    out.push_str(&format!("  [{idx}] QUOTE: {}\n", flatten_spans(spans)));
+                }
+                Block::CodeBlock { lang, content } => {
+                    let lang_label = lang.as_deref().unwrap_or("plain");
+                    let lines = content.lines().count();
+                    out.push_str(&format!(
+                        "  [{idx}] CODE ({lang_label}, {lines} lines)\n"
+                    ));
+                }
+                Block::Table { headers, rows } => {
+                    out.push_str(&format!(
+                        "  [{idx}] TABLE ({} headers, {} rows)\n",
+                        headers.len(),
+                        rows.len()
+                    ));
+                }
+                Block::Rule => {
+                    out.push_str(&format!("  [{idx}] RULE\n"));
+                }
+            }
+        }
+
+        if !self.links.is_empty() {
+            out.push_str("\n== Links ==\n");
+            for link in &self.links {
+                out.push_str(&format!(
+                    "  [{}] {} -> {}\n",
+                    link.id, link.text, link.href
+                ));
+            }
+        }
+
+        out
+    }
+}
+
+pub fn flatten_spans(spans: &[InlineSpan]) -> String {
+    let mut out = String::new();
+    for s in spans {
+        out.push_str(&s.text);
+    }
+    out
+}
+
+pub(crate) fn fallback_title(url: Option<&Url>, default_label: &str) -> String {
+    match url {
+        Some(u) => {
+            if let Some(host) = u.host_str() {
+                let path = u.path();
+                if path.is_empty() || path == "/" {
+                    host.to_string()
+                } else {
+                    format!("{host}{path}")
+                }
+            } else {
+                u.path()
+                    .rsplit('/')
+                    .next()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(default_label)
+                    .to_string()
+            }
+        }
+        None => default_label.to_string(),
     }
 }
 

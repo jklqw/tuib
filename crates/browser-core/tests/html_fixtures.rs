@@ -1,0 +1,269 @@
+use std::path::PathBuf;
+
+use browser_core::{
+    Block, ContentType, CoreError, FetchResponse, HttpClient, HttpConfig, ParseOptions,
+    document::flatten_spans, parse_html, parse_html_with_options,
+};
+use url::Url;
+
+fn fixture(name: &str) -> String {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join(name);
+    std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("failed to read fixture {}: {e}", path.display()))
+}
+
+#[test]
+fn parses_wikipedia_fixture() {
+    let url = Url::parse("https://en.wikipedia.org/wiki/Rust").unwrap();
+    let doc = parse_html(&fixture("wikipedia.html"), Some(&url));
+
+    assert_eq!(doc.title, "Rust (programming language) - Wikipedia");
+    assert_eq!(doc.headings.len(), 2);
+    assert_eq!(doc.headings[0].fragment.as_deref(), Some("firstHeading"));
+    assert_eq!(doc.headings[1].fragment.as_deref(), Some("Design"));
+
+    assert_eq!(doc.links.len(), 2);
+    assert_eq!(
+        doc.links[0].href.as_str(),
+        "https://en.wikipedia.org/wiki/Programming_language"
+    );
+    assert_eq!(
+        doc.links[1].href.as_str(),
+        "https://en.wikipedia.org/wiki/Graydon_Hoare"
+    );
+
+    let summary = doc.debug_summary();
+    assert!(!summary.contains("should never appear"));
+    assert!(!summary.contains("Hidden screen-only banner"));
+    assert!(!summary.contains("JavaScript is disabled"));
+    assert!(doc.blocks.iter().any(|b| matches!(b, Block::Table { .. })));
+    assert!(doc.blocks.iter().any(|b| matches!(b, Block::Quote(_))));
+}
+
+#[test]
+fn parses_hacker_news_fixture() {
+    let url = Url::parse("https://news.ycombinator.com/news").unwrap();
+    let doc = parse_html(&fixture("hacker_news.html"), Some(&url));
+
+    assert_eq!(doc.title, "Hacker News");
+    assert_eq!(doc.links.len(), 4);
+    assert_eq!(
+        doc.links[1].href.as_str(),
+        "https://news.ycombinator.com/item?id=42001"
+    );
+}
+
+#[test]
+fn parses_mdn_fixture_with_base_and_code_lang() {
+    let url = Url::parse("https://developer.mozilla.org/ignored").unwrap();
+    let doc = parse_html(&fixture("mdn.html"), Some(&url));
+
+    assert_eq!(doc.title, "HTTP caching - MDN");
+    // aria-hidden nav link must be skipped
+    assert_eq!(doc.links.len(), 1);
+    assert_eq!(
+        doc.links[0].href.as_str(),
+        "https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Cache-Control"
+    );
+
+    let code = doc.blocks.iter().find_map(|b| match b {
+        Block::CodeBlock { lang, content } => Some((lang.as_deref(), content.as_str())),
+        _ => None,
+    });
+    let (lang, content) = code.expect("expected code block");
+    assert_eq!(lang, Some("http"));
+    assert!(content.contains("Cache-Control: max-age=3600"));
+    assert!(doc.blocks.iter().any(|b| matches!(b, Block::Rule)));
+}
+
+#[test]
+fn parses_rust_docs_fixture() {
+    let url = Url::parse("https://doc.rust-lang.org/std/vec/struct.Vec.html").unwrap();
+    let doc = parse_html(&fixture("rust_docs.html"), Some(&url));
+
+    assert_eq!(doc.title, "std::vec::Vec - Rust");
+    assert_eq!(doc.headings.len(), 3);
+    assert_eq!(doc.links.len(), 2);
+    assert_eq!(
+        doc.links[0].href.as_str(),
+        "https://doc.rust-lang.org/std/vec/struct.Vec.html#method.push"
+    );
+    assert!(
+        doc.blocks
+            .iter()
+            .any(|b| matches!(b, Block::List { ordered: true, items } if items.len() == 2))
+    );
+}
+
+#[test]
+fn parses_broken_legacy_html_gracefully() {
+    let url = Url::parse("http://old.example.org/dir/index.html").unwrap();
+    let doc = parse_html(&fixture("broken_legacy.html"), Some(&url));
+
+    assert_eq!(doc.title, "Legacy 1998 Page");
+    assert_eq!(doc.links.len(), 1);
+    assert_eq!(
+        doc.links[0].href.as_str(),
+        "http://old.example.org/dir/about.html"
+    );
+    let summary = doc.debug_summary();
+    assert!(summary.contains("[img: Retro Banner]"));
+}
+
+#[test]
+fn collapses_whitespace_across_inline_boundaries() {
+    let url = Url::parse("https://example.com/").unwrap();
+    let doc = parse_html(&fixture("whitespace_inline.html"), Some(&url));
+
+    assert_eq!(doc.title, "Whitespace Test");
+    let para = doc
+        .blocks
+        .iter()
+        .find_map(|b| match b {
+            Block::Paragraph(spans) => Some(spans),
+            _ => None,
+        })
+        .expect("expected paragraph");
+
+    assert_eq!(
+        flatten_spans(para),
+        "Hello world and friends! Check inline_code() now."
+    );
+    // Separating space between links/text must not carry a link_id
+    assert!(
+        para.iter()
+            .filter(|s| s.text == " ")
+            .all(|s| s.link_id.is_none())
+    );
+}
+
+#[test]
+fn resolves_base_relative_protocol_relative_and_filters_javascript_links() {
+    let url = Url::parse("https://example.com/original").unwrap();
+    let doc = parse_html(&fixture("base_and_links.html"), Some(&url));
+
+    let hrefs: Vec<&str> = doc.links.iter().map(|l| l.href.as_str()).collect();
+    assert_eq!(
+        hrefs,
+        vec![
+            "https://docs.example.com/v2/guide/getting-started.html",
+            "https://docs.example.com/root-path",
+            "https://cdn.example.net/asset.txt",
+            "https://docs.example.com/v2/guide/#section-1",
+        ]
+    );
+    // Text inside javascript: link is still rendered, just not registered as a link
+    let summary = doc.debug_summary();
+    assert!(summary.contains("Unsafe JS"));
+}
+
+#[test]
+fn strips_ansi_escape_sequences_at_parse_time() {
+    let url = Url::parse("https://evil.example/").unwrap();
+    let doc = parse_html(&fixture("malicious_ansi.html"), Some(&url));
+
+    assert_eq!(doc.title, "Safe Title");
+    let summary = doc.debug_summary();
+    assert!(!summary.contains('\x1b'));
+    assert!(!summary.contains('\x07'));
+    assert!(summary.contains("Heading Red"));
+    assert!(summary.contains("Click here safely."));
+}
+
+#[test]
+fn handles_tables_and_hides_inline_display_none() {
+    let doc = parse_html(&fixture("tables_and_lists.html"), None);
+    let summary = doc.debug_summary();
+    assert!(!summary.contains("Hidden via inline CSS"));
+
+    let table = doc.blocks.iter().find_map(|b| match b {
+        Block::Table { headers, rows } => Some((headers, rows)),
+        _ => None,
+    });
+    let (headers, rows) = table.expect("expected table");
+    assert_eq!(headers.len(), 3);
+    assert_eq!(rows.len(), 2);
+}
+
+#[test]
+fn splits_paragraphs_on_br_without_embedding_newlines_in_spans() {
+    let doc = parse_html(&fixture("minimal_text.html"), None);
+    let paragraphs: Vec<String> = doc
+        .blocks
+        .iter()
+        .filter_map(|b| match b {
+            Block::Paragraph(spans) => {
+                assert!(spans.iter().all(|s| !s.text.contains('\n')));
+                Some(flatten_spans(spans))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(paragraphs, vec!["Line one", "Line two"]);
+}
+
+#[test]
+fn survives_deeply_nested_dom_without_stack_overflow() {
+    let depth = 500;
+    let mut html = String::with_capacity(depth * 11 + 64);
+    html.push_str("<!DOCTYPE html><html><body>");
+    for _ in 0..depth {
+        html.push_str("<div>");
+    }
+    html.push_str("<p>Deep leaf</p>");
+    for _ in 0..depth {
+        html.push_str("</div>");
+    }
+    html.push_str("</body></html>");
+
+    let doc = parse_html_with_options(&html, None, ParseOptions { max_depth: 64 });
+    assert_eq!(doc.title, "Untitled");
+}
+
+#[tokio::test]
+async fn loads_local_file_url_and_enforces_size_limit() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("wikipedia.html");
+    let url = Url::from_file_path(&path).unwrap();
+
+    let client = HttpClient::with_defaults().unwrap();
+    let doc = client.load_document(&url).await.unwrap();
+    assert_eq!(doc.title, "Rust (programming language) - Wikipedia");
+
+    let tiny_client = HttpClient::new(HttpConfig {
+        max_response_bytes: 32,
+        ..Default::default()
+    })
+    .unwrap();
+    let err = tiny_client.load_document(&url).await.unwrap_err();
+    assert!(matches!(err, CoreError::ResponseTooLarge { limit_bytes: 32 }));
+}
+
+#[test]
+fn dispatches_plain_text_and_json_responses_cleanly() {
+    let plain = FetchResponse {
+        final_url: Url::parse("https://example.com/robots.txt").unwrap(),
+        status: 200,
+        content_type: ContentType::PlainText("text/plain".to_string()),
+        charset: Some("utf-8".to_string()),
+        bytes: b"User-agent: *\nDisallow: /private".to_vec(),
+    };
+    let doc = plain.into_document().unwrap();
+    assert_eq!(doc.title, "example.com/robots.txt");
+    assert!(matches!(&doc.blocks[0], Block::CodeBlock { lang: Some(l), .. } if l == "text"));
+
+    let json = FetchResponse {
+        final_url: Url::parse("https://api.example.com/status").unwrap(),
+        status: 200,
+        content_type: ContentType::Json,
+        charset: None,
+        bytes: br#"{"ok":true}"#.to_vec(),
+    };
+    let doc = json.into_document().unwrap();
+    assert!(matches!(&doc.blocks[0], Block::CodeBlock { lang: Some(l), .. } if l == "json"));
+}

@@ -5,6 +5,7 @@ use ratatui::{
     Frame,
     layout::{Constraint, Direction, Layout},
 };
+use url::Url;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -20,15 +21,30 @@ impl Mode {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Command {
+    Fetch { request_id: u64, url: Url },
+}
+
+#[derive(Debug)]
 pub enum Message {
     Quit,
     ScrollDown(usize),
     ScrollUp(usize),
     ScrollTop,
     ScrollBottom,
+    Reload,
+    Navigate(String),
+    PageLoaded {
+        request_id: u64,
+        document: Box<Document>,
+    },
+    LoadFailed {
+        request_id: u64,
+        target: String,
+        error: String,
+    },
     PrefixKey(char),
     Resize(u16, u16),
-    StatusNote(String),
     Tick,
     Noop,
 }
@@ -37,34 +53,29 @@ pub enum Message {
 pub struct AppState {
     pub mode: Mode,
     pub address: String,
+    pub current_url: Option<Url>,
     pub document: Document,
     pub scroll_y: usize,
     pub viewport_height: u16,
     pub status_message: String,
+    pub loading: bool,
+    pub active_request_id: u64,
     pub pending_key: Option<char>,
     pub should_quit: bool,
 }
 
 impl AppState {
-    pub fn new(initial_target: Option<String>, terminal_height: u16) -> Self {
-        let (address, status_message) = match initial_target {
-            Some(raw) => match normalize_target(&raw) {
-                Ok(url) => (
-                    url.to_string(),
-                    "Target normalized — HTTP fetching lands in Phase 1".to_string(),
-                ),
-                Err(err) => (raw, err.to_string()),
-            },
-            None => ("about:start".to_string(), "Ready".to_string()),
-        };
-
+    pub fn new(terminal_height: u16) -> Self {
         Self {
             mode: Mode::Normal,
-            address,
+            address: "about:start".to_string(),
+            current_url: None,
             document: Document::welcome(),
             scroll_y: 0,
             viewport_height: terminal_height.saturating_sub(4).max(1),
-            status_message,
+            status_message: "Ready".to_string(),
+            loading: false,
+            active_request_id: 0,
             pending_key: None,
             should_quit: false,
         }
@@ -77,6 +88,16 @@ impl AppState {
 
     fn half_page(&self) -> usize {
         (self.viewport_height / 2).max(1) as usize
+    }
+
+    fn start_fetch(&mut self, url: Url) -> Command {
+        self.active_request_id = self.active_request_id.wrapping_add(1);
+        let request_id = self.active_request_id;
+        self.address = url.to_string();
+        self.current_url = Some(url.clone());
+        self.loading = true;
+        self.status_message = format!("Fetching {url}...");
+        Command::Fetch { request_id, url }
     }
 }
 
@@ -105,32 +126,101 @@ pub fn map_key(state: &AppState, key: KeyEvent) -> Message {
         KeyCode::PageUp => Message::ScrollUp(state.viewport_height as usize),
         KeyCode::Char('g') => Message::PrefixKey('g'),
         KeyCode::Char('G') => Message::ScrollBottom,
+        KeyCode::Char('r') => Message::Reload,
         _ => Message::Noop,
     }
 }
 
-pub fn update(state: &mut AppState, msg: Message) {
+pub fn update(state: &mut AppState, msg: Message) -> Option<Command> {
     if !matches!(msg, Message::PrefixKey(_)) {
         state.pending_key = None;
     }
 
     match msg {
-        Message::Quit => state.should_quit = true,
+        Message::Quit => {
+            state.should_quit = true;
+            None
+        }
         Message::ScrollDown(lines) => {
             state.scroll_y = state.scroll_y.saturating_add(lines).min(state.max_scroll());
+            None
         }
         Message::ScrollUp(lines) => {
             state.scroll_y = state.scroll_y.saturating_sub(lines);
+            None
         }
-        Message::ScrollTop => state.scroll_y = 0,
-        Message::ScrollBottom => state.scroll_y = state.max_scroll(),
-        Message::PrefixKey(c) => state.pending_key = Some(c),
+        Message::ScrollTop => {
+            state.scroll_y = 0;
+            None
+        }
+        Message::ScrollBottom => {
+            state.scroll_y = state.max_scroll();
+            None
+        }
+        Message::Reload => {
+            if let Some(url) = state.current_url.clone() {
+                Some(state.start_fetch(url))
+            } else {
+                state.status_message = "Nothing to reload".to_string();
+                None
+            }
+        }
+        Message::Navigate(raw) => match normalize_target(&raw) {
+            Ok(url) => Some(state.start_fetch(url)),
+            Err(err) => {
+                state.address = raw.clone();
+                state.loading = false;
+                state.status_message = err.to_string();
+                state.document = Document::error_page(&raw, &err.to_string());
+                state.scroll_y = 0;
+                None
+            }
+        },
+        Message::PageLoaded {
+            request_id,
+            document,
+        } => {
+            if request_id != state.active_request_id {
+                return None;
+            }
+            if let Some(url) = &document.url {
+                state.address = url.to_string();
+                state.current_url = Some(url.clone());
+            }
+            state.status_message = format!(
+                "Loaded ({} blocks, {} headings)",
+                document.blocks.len(),
+                document.headings.len()
+            );
+            state.document = *document;
+            state.scroll_y = 0;
+            state.loading = false;
+            None
+        }
+        Message::LoadFailed {
+            request_id,
+            target,
+            error,
+        } => {
+            if request_id != state.active_request_id {
+                return None;
+            }
+            state.loading = false;
+            state.status_message = format!("Error: {error}");
+            state.document = Document::error_page(&target, &error);
+            state.scroll_y = 0;
+            None
+        }
+        Message::PrefixKey(c) => {
+            state.pending_key = Some(c);
+            None
+        }
         Message::Resize(_, h) => {
             state.viewport_height = h.saturating_sub(4).max(1);
             state.scroll_y = state.scroll_y.min(state.max_scroll());
+            None
         }
-        Message::StatusNote(note) => state.status_message = note,
-        Message::Tick | Message::Noop => {}
+        Message::Tick | Message::Noop => None,
     }
 }
 
@@ -144,10 +234,18 @@ pub fn view(frame: &mut Frame, state: &AppState) {
         ])
         .split(frame.area());
 
-    frame.render_widget(AddressBar::new(&state.address), chunks[0]);
+    frame.render_widget(
+        AddressBar::new(&state.address).loading(state.loading),
+        chunks[0],
+    );
     frame.render_widget(Viewport::new(&state.document, state.scroll_y), chunks[1]);
     frame.render_widget(
-        StatusBar::new(state.mode.label(), &state.status_message, state.scroll_y),
+        StatusBar::new(
+            state.mode.label(),
+            &state.status_message,
+            state.scroll_y,
+            state.document.links.len(),
+        ),
         chunks[2],
     );
 }
@@ -162,16 +260,16 @@ mod tests {
 
     #[test]
     fn gg_sequence_scrolls_to_top() {
-        let mut state = AppState::new(None, 10);
+        let mut state = AppState::new(10);
         update(&mut state, Message::ScrollDown(5));
         assert!(state.scroll_y > 0);
 
         let first = map_key(&state, key(KeyCode::Char('g')));
-        assert_eq!(first, Message::PrefixKey('g'));
+        assert!(matches!(first, Message::PrefixKey('g')));
         update(&mut state, first);
 
         let second = map_key(&state, key(KeyCode::Char('g')));
-        assert_eq!(second, Message::ScrollTop);
+        assert!(matches!(second, Message::ScrollTop));
         update(&mut state, second);
 
         assert_eq!(state.scroll_y, 0);
@@ -179,9 +277,37 @@ mod tests {
     }
 
     #[test]
-    fn quit_sets_exit_flag() {
-        let mut state = AppState::new(None, 24);
-        update(&mut state, Message::Quit);
-        assert!(state.should_quit);
+    fn discards_stale_page_loaded_events() {
+        let mut state = AppState::new(24);
+        let cmd1 = update(&mut state, Message::Navigate("https://a.example".into())).unwrap();
+        let cmd2 = update(&mut state, Message::Navigate("https://b.example".into())).unwrap();
+
+        let Command::Fetch { request_id: id1, .. } = cmd1;
+        let Command::Fetch { request_id: id2, .. } = cmd2;
+        assert_ne!(id1, id2);
+
+        let mut stale_doc = Document::welcome();
+        stale_doc.title = "Stale".to_string();
+        update(
+            &mut state,
+            Message::PageLoaded {
+                request_id: id1,
+                document: Box::new(stale_doc),
+            },
+        );
+        assert!(state.loading);
+        assert_ne!(state.document.title, "Stale");
+
+        let mut fresh_doc = Document::welcome();
+        fresh_doc.title = "Fresh".to_string();
+        update(
+            &mut state,
+            Message::PageLoaded {
+                request_id: id2,
+                document: Box::new(fresh_doc),
+            },
+        );
+        assert!(!state.loading);
+        assert_eq!(state.document.title, "Fresh");
     }
 }

@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <title>HTTP caching - MDN</title>
+  <base href="https://developer.mozilla.org/en-US/docs/Web/HTTP/">
+</head>
+<body>
+  <nav aria-hidden="true"><a href="/hidden">Skip nav</a></nav>
+  <main>
+    <h1 id="caching">HTTP caching</h1>
+    <p>Use the <code>Cache-Control</code> header to control freshness. See <a href="Headers/Cache-Control">Cache-Control docs</a>.</p>
+    <pre><code class="language-http">HTTP/1.1 200 OK
+Cache-Control: max-age=3600
+ETag: "abc123"</code></pre>
+    <hr>
+    <h2 id="types">Types of caches</h2>
+    <ul>
+      <li><strong>Private caches</strong> tied to a single client</li>
+      <li><em>Shared caches</em> stored between client and origin</li>
+    </ul>
+  </main>
+</body>
+</html>

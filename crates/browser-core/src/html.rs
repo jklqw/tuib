@@ -1,0 +1,772 @@
+use scraper::{ElementRef, Html, Node, Selector};
+use url::Url;
+
+use crate::{
+    document::{Anchor, Block, Document, Heading, InlineSpan, Link, SpanStyle, fallback_title},
+    sanitize::{sanitize_inline_text, sanitize_terminal_text},
+};
+
+pub const DEFAULT_MAX_DOM_DEPTH: usize = 128;
+
+#[derive(Debug, Clone, Copy)]
+pub struct ParseOptions {
+    pub max_depth: usize,
+}
+
+impl Default for ParseOptions {
+    fn default() -> Self {
+        Self {
+            max_depth: DEFAULT_MAX_DOM_DEPTH,
+        }
+    }
+}
+
+/// Parses an HTML5 string into a render-agnostic [`Document`] IR, resolving links
+/// against `page_url` (and honoring `<base href="...">` if present).
+pub fn parse_html(html: &str, page_url: Option<&Url>) -> Document {
+    parse_html_with_options(html, page_url, ParseOptions::default())
+}
+
+pub fn parse_html_with_options(
+    html: &str,
+    page_url: Option<&Url>,
+    options: ParseOptions,
+) -> Document {
+    let dom = Html::parse_document(html);
+    let base_url = resolve_base_url(&dom, page_url);
+    let title = extract_title(&dom)
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| fallback_title(page_url, "Untitled"));
+
+    let mut parser = DomWalker {
+        base_url,
+        max_depth: options.max_depth,
+        blocks: Vec::new(),
+        links: Vec::new(),
+        headings: Vec::new(),
+        anchors: Vec::new(),
+        inline: InlineBuilder::default(),
+    };
+
+    let body_selector = Selector::parse("body").expect("static selector");
+    if let Some(body) = dom.select(&body_selector).next() {
+        parser.walk_element(body, InlineCtx::default(), 0);
+    } else {
+        parser.walk_element(dom.root_element(), InlineCtx::default(), 0);
+    }
+    parser.flush_paragraph();
+
+    Document {
+        url: page_url.cloned(),
+        title,
+        blocks: parser.blocks,
+        links: parser.links,
+        headings: parser.headings,
+        anchors: parser.anchors,
+    }
+}
+
+fn resolve_base_url(dom: &Html, page_url: Option<&Url>) -> Option<Url> {
+    let base_selector = Selector::parse("base[href]").expect("static selector");
+    if let Some(base_el) = dom.select(&base_selector).next()
+        && let Some(raw_href) = base_el.value().attr("href")
+    {
+        let href = raw_href.trim();
+        if let Ok(abs) = Url::parse(href) {
+            return Some(abs);
+        }
+        if let Some(page) = page_url
+            && let Ok(joined) = page.join(href)
+        {
+            return Some(joined);
+        }
+    }
+    page_url.cloned()
+}
+
+fn extract_title(dom: &Html) -> Option<String> {
+    let title_selector = Selector::parse("title").expect("static selector");
+    let title_el = dom.select(&title_selector).next()?;
+    let raw: String = title_el.text().collect();
+    let cleaned = collapse_inline_whitespace(&sanitize_inline_text(&raw));
+    if cleaned.is_empty() {
+        None
+    } else {
+        Some(cleaned)
+    }
+}
+
+fn collapse_inline_whitespace(input: &str) -> String {
+    input.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[derive(Debug, Clone, Default)]
+struct InlineCtx {
+    style: SpanStyle,
+    link_id: Option<usize>,
+}
+
+#[derive(Debug, Default)]
+struct InlineBuilder {
+    spans: Vec<InlineSpan>,
+    pending_space: bool,
+}
+
+impl InlineBuilder {
+    fn is_empty(&self) -> bool {
+        self.spans.is_empty()
+    }
+
+    fn push_text(&mut self, raw: &str, style: &SpanStyle, link_id: Option<usize>) {
+        let clean = sanitize_inline_text(raw);
+        let starts_ws = clean.chars().next().is_some_and(char::is_whitespace);
+        let ends_ws = clean.chars().last().is_some_and(char::is_whitespace);
+
+        let words: Vec<&str> = clean.split_whitespace().collect();
+        if words.is_empty() {
+            if !self.spans.is_empty() {
+                self.pending_space = true;
+            }
+            return;
+        }
+
+        let need_leading_space = (self.pending_space || starts_ws) && !self.spans.is_empty();
+        let joined = words.join(" ");
+
+        if need_leading_space {
+            let same_link = self
+                .spans
+                .last()
+                .is_some_and(|prev| prev.link_id == link_id && prev.style == *style);
+            if same_link {
+                if let Some(last) = self.spans.last_mut() {
+                    last.text.push(' ');
+                    last.text.push_str(&joined);
+                }
+            } else {
+                // Keep inter-link / inter-style separating spaces unstyled and unlinked.
+                self.push_span(" ".to_string(), SpanStyle::default(), None);
+                self.push_span(joined, style.clone(), link_id);
+            }
+        } else {
+            self.push_span(joined, style.clone(), link_id);
+        }
+
+        self.pending_space = ends_ws;
+    }
+
+    fn push_token(&mut self, token: &str, style: SpanStyle, link_id: Option<usize>) {
+        let clean = collapse_inline_whitespace(&sanitize_inline_text(token));
+        if clean.is_empty() {
+            return;
+        }
+        if self.pending_space && !self.spans.is_empty() {
+            self.push_span(" ".to_string(), SpanStyle::default(), None);
+        }
+        self.push_span(clean, style, link_id);
+        self.pending_space = true;
+    }
+
+    fn push_span(&mut self, text: String, style: SpanStyle, link_id: Option<usize>) {
+        if text.is_empty() {
+            return;
+        }
+        if let Some(last) = self.spans.last_mut()
+            && last.style == style
+            && last.link_id == link_id
+        {
+            last.text.push_str(&text);
+            return;
+        }
+        self.spans.push(InlineSpan {
+            text,
+            style,
+            link_id,
+        });
+    }
+
+    fn take(&mut self) -> Vec<InlineSpan> {
+        self.pending_space = false;
+        std::mem::take(&mut self.spans)
+    }
+}
+
+struct DomWalker {
+    base_url: Option<Url>,
+    max_depth: usize,
+    blocks: Vec<Block>,
+    links: Vec<Link>,
+    headings: Vec<Heading>,
+    anchors: Vec<Anchor>,
+    inline: InlineBuilder,
+}
+
+impl DomWalker {
+    fn flush_paragraph(&mut self) {
+        if !self.inline.is_empty() {
+            let spans = self.inline.take();
+            self.blocks.push(Block::Paragraph(spans));
+        }
+    }
+
+    fn record_anchor(&mut self, el: ElementRef<'_>, block_index: usize) {
+        let id_attr = el.value().attr("id").or_else(|| {
+            if el.value().name().eq_ignore_ascii_case("a") {
+                el.value().attr("name")
+            } else {
+                None
+            }
+        });
+
+        if let Some(raw_id) = id_attr {
+            let id = sanitize_inline_text(raw_id).trim().to_string();
+            if !id.is_empty() && !self.anchors.iter().any(|a| a.id == id) {
+                self.anchors.push(Anchor { id, block_index });
+            }
+        }
+    }
+
+    fn resolve_href(&self, raw_href: &str) -> Option<Url> {
+        let trimmed = raw_href.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let lower = trimmed.to_ascii_lowercase();
+        if lower.starts_with("javascript:")
+            || lower.starts_with("vbscript:")
+            || lower.starts_with("data:")
+        {
+            return None;
+        }
+
+        if let Ok(abs) = Url::parse(trimmed) {
+            return Some(abs);
+        }
+
+        self.base_url
+            .as_ref()
+            .and_then(|base| base.join(trimmed).ok())
+    }
+
+    fn walk_element(&mut self, el: ElementRef<'_>, ctx: InlineCtx, depth: usize) {
+        if depth > self.max_depth {
+            return;
+        }
+        if should_skip_element(el) {
+            return;
+        }
+
+        let tag = el.value().name().to_ascii_lowercase();
+        match tag.as_str() {
+            "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
+                self.flush_paragraph();
+                let level = tag.as_bytes()[1].saturating_sub(b'0').clamp(1, 6);
+                let fragment = el
+                    .value()
+                    .attr("id")
+                    .map(|s| sanitize_inline_text(s).trim().to_string())
+                    .filter(|s| !s.is_empty());
+
+                let mut collector = InlineBuilder::default();
+                self.collect_inline_into(el, ctx, depth + 1, &mut collector);
+                let spans = collector.take();
+                if !spans.is_empty() {
+                    let block_index = self.blocks.len();
+                    let text: String = spans.iter().map(|s| s.text.as_str()).collect();
+                    if let Some(ref frag) = fragment {
+                        self.anchors.push(Anchor {
+                            id: frag.clone(),
+                            block_index,
+                        });
+                    }
+                    self.headings.push(Heading {
+                        level,
+                        text,
+                        block_index,
+                        fragment: fragment.clone(),
+                    });
+                    self.blocks.push(Block::Heading {
+                        level,
+                        spans,
+                        fragment,
+                    });
+                }
+            }
+            "hr" => {
+                self.flush_paragraph();
+                self.blocks.push(Block::Rule);
+            }
+            "br" => {
+                self.flush_paragraph();
+            }
+            "pre" => {
+                self.flush_paragraph();
+                self.record_anchor(el, self.blocks.len());
+                let (lang, raw) = extract_code_block(el);
+                let content = sanitize_terminal_text(&raw)
+                    .trim_matches('\n')
+                    .to_string();
+                if !content.is_empty() {
+                    self.blocks.push(Block::CodeBlock { lang, content });
+                }
+            }
+            "blockquote" => {
+                self.flush_paragraph();
+                self.record_anchor(el, self.blocks.len());
+                let mut collector = InlineBuilder::default();
+                self.collect_inline_into(el, ctx, depth + 1, &mut collector);
+                let spans = collector.take();
+                if !spans.is_empty() {
+                    self.blocks.push(Block::Quote(spans));
+                }
+            }
+            "ul" | "ol" => {
+                self.flush_paragraph();
+                self.record_anchor(el, self.blocks.len());
+                let ordered = tag == "ol";
+                let items = self.extract_list_items(el, ctx, depth + 1);
+                if !items.is_empty() {
+                    self.blocks.push(Block::List { ordered, items });
+                }
+            }
+            "table" => {
+                self.flush_paragraph();
+                self.record_anchor(el, self.blocks.len());
+                if let Some(table_block) = self.extract_table(el, ctx, depth + 1) {
+                    self.blocks.push(table_block);
+                }
+            }
+            "p" => {
+                self.flush_paragraph();
+                self.record_anchor(el, self.blocks.len());
+                self.walk_children(el, ctx, depth + 1);
+                self.flush_paragraph();
+            }
+            // Structural block containers
+            "div" | "section" | "article" | "main" | "header" | "footer" | "nav" | "aside"
+            | "figure" | "figcaption" | "details" | "summary" | "address" | "dl" | "dt" | "dd"
+            | "body" | "html" | "form" | "fieldset" => {
+                self.flush_paragraph();
+                self.record_anchor(el, self.blocks.len());
+                self.walk_children(el, ctx, depth + 1);
+                self.flush_paragraph();
+            }
+            // Inline formatting & links
+            "a" => {
+                self.record_anchor(el, self.blocks.len());
+                self.walk_link_into_self(el, ctx, depth + 1);
+            }
+            "strong" | "b" => {
+                let mut next = ctx;
+                next.style.bold = true;
+                self.walk_children(el, next, depth + 1);
+            }
+            "em" | "i" | "cite" | "var" => {
+                let mut next = ctx;
+                next.style.italic = true;
+                self.walk_children(el, next, depth + 1);
+            }
+            "code" | "kbd" | "samp" | "tt" => {
+                let mut next = ctx;
+                next.style.code = true;
+                self.walk_children(el, next, depth + 1);
+            }
+            "img" => {
+                if let Some(alt) = el.value().attr("alt") {
+                    let alt = collapse_inline_whitespace(&sanitize_inline_text(alt));
+                    if !alt.is_empty() {
+                        self.inline
+                            .push_token(&format!("[img: {alt}]"), ctx.style, ctx.link_id);
+                    }
+                }
+            }
+            _ => {
+                self.record_anchor(el, self.blocks.len());
+                self.walk_children(el, ctx, depth + 1);
+            }
+        }
+    }
+
+    fn walk_children(&mut self, el: ElementRef<'_>, ctx: InlineCtx, depth: usize) {
+        if depth > self.max_depth {
+            return;
+        }
+        for child in el.children() {
+            match child.value() {
+                Node::Text(text) => {
+                    self.inline.push_text(text, &ctx.style, ctx.link_id);
+                }
+                Node::Element(_) => {
+                    if let Some(child_el) = ElementRef::wrap(child) {
+                        self.walk_element(child_el, ctx.clone(), depth);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn walk_link_into_self(&mut self, el: ElementRef<'_>, ctx: InlineCtx, depth: usize) {
+        let Some(href) = el.value().attr("href").and_then(|h| self.resolve_href(h)) else {
+            self.walk_children(el, ctx, depth);
+            return;
+        };
+
+        let link_id = self.links.len();
+        let mut link_ctx = ctx;
+        link_ctx.link_id = Some(link_id);
+
+        let before_blocks = self.blocks.len();
+        let before_spans = self.inline.spans.len();
+
+        self.walk_children(el, link_ctx, depth);
+
+        let mut text_parts = Vec::new();
+        for span in self.inline.spans.iter().skip(before_spans) {
+            if span.link_id == Some(link_id) {
+                text_parts.push(span.text.as_str());
+            }
+        }
+        for block in self.blocks.iter().skip(before_blocks) {
+            collect_link_text_from_block(block, link_id, &mut text_parts);
+        }
+
+        let label = collapse_inline_whitespace(&text_parts.join(" "));
+        if !label.is_empty() {
+            self.links.push(Link {
+                id: link_id,
+                href,
+                text: label,
+            });
+        }
+    }
+
+    fn collect_inline_into(
+        &mut self,
+        el: ElementRef<'_>,
+        ctx: InlineCtx,
+        depth: usize,
+        out: &mut InlineBuilder,
+    ) {
+        if depth > self.max_depth || should_skip_element(el) {
+            return;
+        }
+
+        for child in el.children() {
+            match child.value() {
+                Node::Text(text) => {
+                    out.push_text(text, &ctx.style, ctx.link_id);
+                }
+                Node::Element(_) => {
+                    let Some(child_el) = ElementRef::wrap(child) else {
+                        continue;
+                    };
+                    if should_skip_element(child_el) {
+                        continue;
+                    }
+                    let tag = child_el.value().name().to_ascii_lowercase();
+                    match tag.as_str() {
+                        "br" => {
+                            if !out.is_empty() {
+                                out.pending_space = true;
+                            }
+                        }
+                        "strong" | "b" => {
+                            let mut next = ctx.clone();
+                            next.style.bold = true;
+                            self.collect_inline_into(child_el, next, depth + 1, out);
+                        }
+                        "em" | "i" | "cite" | "var" => {
+                            let mut next = ctx.clone();
+                            next.style.italic = true;
+                            self.collect_inline_into(child_el, next, depth + 1, out);
+                        }
+                        "code" | "kbd" | "samp" | "tt" => {
+                            let mut next = ctx.clone();
+                            next.style.code = true;
+                            self.collect_inline_into(child_el, next, depth + 1, out);
+                        }
+                        "a" => {
+                            if let Some(href) = child_el
+                                .value()
+                                .attr("href")
+                                .and_then(|h| self.resolve_href(h))
+                            {
+                                let link_id = self.links.len();
+                                let mut next = ctx.clone();
+                                next.link_id = Some(link_id);
+                                let before = out.spans.len();
+                                self.collect_inline_into(child_el, next, depth + 1, out);
+                                let label: String = out
+                                    .spans
+                                    .iter()
+                                    .skip(before)
+                                    .filter(|s| s.link_id == Some(link_id))
+                                    .map(|s| s.text.as_str())
+                                    .collect::<Vec<_>>()
+                                    .join("");
+                                let label = collapse_inline_whitespace(&label);
+                                if !label.is_empty() {
+                                    self.links.push(Link {
+                                        id: link_id,
+                                        href,
+                                        text: label,
+                                    });
+                                }
+                            } else {
+                                self.collect_inline_into(child_el, ctx.clone(), depth + 1, out);
+                            }
+                        }
+                        "img" => {
+                            if let Some(alt) = child_el.value().attr("alt") {
+                                let alt = collapse_inline_whitespace(&sanitize_inline_text(alt));
+                                if !alt.is_empty() {
+                                    out.push_token(
+                                        &format!("[img: {alt}]"),
+                                        ctx.style.clone(),
+                                        ctx.link_id,
+                                    );
+                                }
+                            }
+                        }
+                        _ => {
+                            self.collect_inline_into(child_el, ctx.clone(), depth + 1, out);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn extract_list_items(
+        &mut self,
+        list_el: ElementRef<'_>,
+        ctx: InlineCtx,
+        depth: usize,
+    ) -> Vec<Vec<InlineSpan>> {
+        let mut items = Vec::new();
+        for child in list_el.children() {
+            let Some(child_el) = ElementRef::wrap(child) else {
+                continue;
+            };
+            if should_skip_element(child_el) {
+                continue;
+            }
+            if child_el.value().name().eq_ignore_ascii_case("li") {
+                let mut collector = InlineBuilder::default();
+                self.collect_inline_into(child_el, ctx.clone(), depth + 1, &mut collector);
+                let spans = collector.take();
+                if !spans.is_empty() {
+                    items.push(spans);
+                }
+            }
+        }
+        items
+    }
+
+    fn extract_table(
+        &mut self,
+        table_el: ElementRef<'_>,
+        ctx: InlineCtx,
+        depth: usize,
+    ) -> Option<Block> {
+        let mut headers: Vec<Vec<InlineSpan>> = Vec::new();
+        let mut rows: Vec<Vec<Vec<InlineSpan>>> = Vec::new();
+
+        let mut tr_elements = Vec::new();
+        collect_direct_table_rows(table_el, &mut tr_elements);
+
+        for tr in tr_elements {
+            let mut row_cells: Vec<Vec<InlineSpan>> = Vec::new();
+            let mut all_th = true;
+            let mut cell_count = 0usize;
+
+            for child in tr.children() {
+                let Some(cell_el) = ElementRef::wrap(child) else {
+                    continue;
+                };
+                if should_skip_element(cell_el) {
+                    continue;
+                }
+                let cell_tag = cell_el.value().name().to_ascii_lowercase();
+                if cell_tag != "th" && cell_tag != "td" {
+                    continue;
+                }
+                cell_count += 1;
+                if cell_tag != "th" {
+                    all_th = false;
+                }
+
+                let mut collector = InlineBuilder::default();
+                self.collect_inline_into(cell_el, ctx.clone(), depth + 1, &mut collector);
+                row_cells.push(collector.take());
+            }
+
+            if cell_count == 0 {
+                continue;
+            }
+            let has_any_content = row_cells.iter().any(|c| !c.is_empty());
+            if !has_any_content {
+                continue;
+            }
+
+            if headers.is_empty() && all_th {
+                headers = row_cells;
+            } else {
+                rows.push(row_cells);
+            }
+        }
+
+        if headers.is_empty() && rows.is_empty() {
+            None
+        } else {
+            Some(Block::Table { headers, rows })
+        }
+    }
+}
+
+fn collect_direct_table_rows<'a>(el: ElementRef<'a>, out: &mut Vec<ElementRef<'a>>) {
+    for child in el.children() {
+        let Some(child_el) = ElementRef::wrap(child) else {
+            continue;
+        };
+        if should_skip_element(child_el) {
+            continue;
+        }
+        let tag = child_el.value().name().to_ascii_lowercase();
+        match tag.as_str() {
+            "tr" => out.push(child_el),
+            "thead" | "tbody" | "tfoot" => collect_direct_table_rows(child_el, out),
+            _ => {}
+        }
+    }
+}
+
+fn extract_code_block(pre_el: ElementRef<'_>) -> (Option<String>, String) {
+    let mut lang = detect_lang_class(pre_el);
+    if lang.is_none() {
+        for child in pre_el.children() {
+            if let Some(child_el) = ElementRef::wrap(child)
+                && child_el.value().name().eq_ignore_ascii_case("code")
+            {
+                lang = detect_lang_class(child_el);
+                if lang.is_some() {
+                    break;
+                }
+            }
+        }
+    }
+    let text: String = pre_el.text().collect();
+    (lang, text)
+}
+
+fn detect_lang_class(el: ElementRef<'_>) -> Option<String> {
+    for class in el.value().classes() {
+        if let Some(rest) = class
+            .strip_prefix("language-")
+            .or_else(|| class.strip_prefix("lang-"))
+            && !rest.is_empty()
+        {
+            return Some(sanitize_inline_text(rest));
+        }
+    }
+    None
+}
+
+fn should_skip_element(el: ElementRef<'_>) -> bool {
+    let val = el.value();
+    let tag = val.name().to_ascii_lowercase();
+    if matches!(
+        tag.as_str(),
+        "script"
+            | "style"
+            | "noscript"
+            | "svg"
+            | "template"
+            | "iframe"
+            | "head"
+            | "meta"
+            | "link"
+            | "title"
+            | "base"
+            | "object"
+            | "embed"
+            | "audio"
+            | "video"
+            | "canvas"
+            | "dialog"
+    ) {
+        return true;
+    }
+
+    if val.attr("hidden").is_some() {
+        return true;
+    }
+
+    if val
+        .attr("aria-hidden")
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("true"))
+    {
+        return true;
+    }
+
+    if let Some(style) = val.attr("style") {
+        let compact: String = style
+            .chars()
+            .filter(|c| !c.is_ascii_whitespace())
+            .collect::<String>()
+            .to_ascii_lowercase();
+        if compact.contains("display:none") || compact.contains("visibility:hidden") {
+            return true;
+        }
+    }
+
+    false
+}
+
+fn collect_link_text_from_block<'a>(
+    block: &'a Block,
+    link_id: usize,
+    out: &mut Vec<&'a str>,
+) {
+    match block {
+        Block::Heading { spans, .. }
+        | Block::Paragraph(spans)
+        | Block::Quote(spans) => {
+            for s in spans {
+                if s.link_id == Some(link_id) {
+                    out.push(&s.text);
+                }
+            }
+        }
+        Block::List { items, .. } => {
+            for item in items {
+                for s in item {
+                    if s.link_id == Some(link_id) {
+                        out.push(&s.text);
+                    }
+                }
+            }
+        }
+        Block::Table { headers, rows } => {
+            for cell in headers {
+                for s in cell {
+                    if s.link_id == Some(link_id) {
+                        out.push(&s.text);
+                    }
+                }
+            }
+            for row in rows {
+                for cell in row {
+                    for s in cell {
+                        if s.link_id == Some(link_id) {
+                            out.push(&s.text);
+                        }
+                    }
+                }
+            }
+        }
+        Block::CodeBlock { .. } | Block::Rule => {}
+    }
+}
